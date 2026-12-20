@@ -15,10 +15,14 @@ pub mod lockout;
 use std::cell::RefCell;
 
 use canonical::{
-    encode_canonical, quantize_cadence_ms, quantize_camera_sector, validate_sequence, MoveTuple,
+    encode_canonical, encode_palace_canonical, quantize_cadence_ms, quantize_camera_sector,
+    validate_palace_sequence, validate_sequence, MoveTuple, PalaceMove,
 };
 use crypto_bridge::{sequence_commitment, to_hex};
-use entropy::{analyze_sequence, combinatorial_entropy_bits, states_per_move};
+use entropy::{
+    analyze_palace_sequence, analyze_sequence, combinatorial_entropy_bits,
+    palace_combinatorial_entropy_bits, palace_states_per_move, states_per_move, EntropyReport,
+};
 use lockout::{delay_for_failure, max_attempts_in_seconds, LockoutPolicy};
 
 // Safe thread-local I/O buffers for the zero-pointer WebAssembly ABI.
@@ -32,8 +36,20 @@ thread_local! {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn pazzle_version_packed() -> u32 {
-    // Major=1, Minor=1, Patch=0 -> 0x00010100
-    (1 << 16) | (1 << 8)
+    // Major=2, Minor=0, Patch=0 -> 0x00020000
+    2 << 16
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_palace_states_per_move() -> u32 {
+    palace_states_per_move()
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_palace_combinatorial_bits(move_count: u32, use_cadence: u32) -> f64 {
+    palace_combinatorial_entropy_bits(move_count as usize, use_cadence != 0)
 }
 
 #[allow(unsafe_code)]
@@ -131,36 +147,52 @@ pub extern "C" fn pazzle_output_byte(index: u32) -> u32 {
     })
 }
 
-/// Evaluate an encoded input payload pushed via `pazzle_input_push`:
+/// Evaluate a protocol 1 payload pushed via `pazzle_input_push`:
 /// Wire format:
 /// [scene_id: u8][use_cadence: u8][duration_ms: u32 BE][tenant_len: u16 BE][tenant][user_len: u16 BE][user][move_count: u8][moves: 5 bytes each]
-/// Writes JSON summary into WASM_OUT and returns 0 on success or non-zero error code.
+/// Writes JSON summary into WASM_OUT and returns 0 on success or a non-zero error code.
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn pazzle_eval_payload() -> u32 {
+    run_eval(parse_and_evaluate)
+}
+
+/// Evaluate a protocol 2 (memory-palace) payload pushed via `pazzle_input_push`.
+/// Same header as protocol 1; each move is 6 bytes: locus, item, action, view, tint, cadence.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_eval_palace_payload() -> u32 {
+    run_eval(parse_and_evaluate_palace)
+}
+
+fn run_eval(evaluate: fn(&[u8]) -> Result<String, u32>) -> u32 {
     WASM_IN.with(|in_buf| {
         let data = in_buf.borrow();
-        let json = match parse_and_evaluate(&data) {
-            Ok(s) => s,
-            Err(code) => {
-                WASM_OUT.with(|out_buf| {
-                    let mut out = out_buf.borrow_mut();
-                    out.clear();
-                    out.extend_from_slice(format!("{{\"ok\":false,\"errorCode\":{}}}", code).as_bytes());
-                });
-                return code;
-            }
+        let (json, code) = match evaluate(&data) {
+            Ok(s) => (s, 0),
+            Err(code) => (format!("{{\"ok\":false,\"errorCode\":{}}}", code), code),
         };
         WASM_OUT.with(|out_buf| {
             let mut out = out_buf.borrow_mut();
             out.clear();
             out.extend_from_slice(json.as_bytes());
         });
-        0
+        code
     })
 }
 
-fn parse_and_evaluate(data: &[u8]) -> Result<String, u32> {
+/// Shared payload header: scene, rhythm flag, duration, tenant, user and the move bytes.
+struct PayloadHeader<'a> {
+    scene_id: u8,
+    use_cadence: bool,
+    duration_ms: u32,
+    tenant: &'a [u8],
+    user: &'a [u8],
+    move_count: usize,
+    moves: &'a [u8],
+}
+
+fn parse_header(data: &[u8], move_width: usize) -> Result<PayloadHeader<'_>, u32> {
     if data.len() < 11 {
         return Err(1);
     }
@@ -183,33 +215,76 @@ fn parse_and_evaluate(data: &[u8]) -> Result<String, u32> {
     offset += user_len;
     let move_count = data[offset] as usize;
     offset += 1;
-    if offset + move_count * 5 != data.len() {
+    if offset + move_count * move_width != data.len() {
         return Err(4);
     }
+    Ok(PayloadHeader {
+        scene_id,
+        use_cadence,
+        duration_ms,
+        tenant,
+        user,
+        move_count,
+        moves: &data[offset..],
+    })
+}
 
-    let mut moves = Vec::with_capacity(move_count);
-    for i in 0..move_count {
-        let base = offset + i * 5;
-        moves.push(MoveTuple {
-            node: data[base],
-            verb: data[base + 1],
-            sector: data[base + 2],
-            harmonic: data[base + 3],
-            cadence: data[base + 4],
-        });
-    }
+fn parse_and_evaluate(data: &[u8]) -> Result<String, u32> {
+    let h = parse_header(data, 5)?;
+    let moves: Vec<MoveTuple> = h
+        .moves
+        .chunks_exact(5)
+        .map(|c| MoveTuple {
+            node: c[0],
+            verb: c[1],
+            sector: c[2],
+            harmonic: c[3],
+            cadence: c[4],
+        })
+        .collect();
+    debug_assert_eq!(moves.len(), h.move_count);
 
-    if validate_sequence(scene_id, use_cadence, duration_ms, &moves).is_err() {
+    if validate_sequence(h.scene_id, h.use_cadence, h.duration_ms, &moves).is_err() {
         return Err(5);
     }
-    let canonical = encode_canonical(scene_id, use_cadence, &moves).map_err(|_| 6u32)?;
-    let commit = sequence_commitment(tenant, user, &canonical);
-    let report = analyze_sequence(&moves, use_cadence, &LockoutPolicy::default(), 1_000_000.0);
+    let canonical = encode_canonical(h.scene_id, h.use_cadence, &moves).map_err(|_| 6u32)?;
+    let commit = sequence_commitment(h.tenant, h.user, &canonical);
+    let report = analyze_sequence(&moves, h.use_cadence, &LockoutPolicy::default(), 1_000_000.0);
+    Ok(report_json(&to_hex(&commit), &to_hex(&canonical), &report))
+}
 
-    Ok(format!(
-        "{{\"ok\":true,\"commitmentHex\":\"{}\",\"canonicalHex\":\"{}\",\"moveCount\":{},\"statesPerMove\":{},\"combinatorialBits\":{:.4},\"effectiveMinBits\":{:.4},\"spaceLog10\":{:.4},\"effectiveSpaceLog10\":{:.4},\"equivAscii95Len\":{:.2},\"equivAlnum62Len\":{:.2},\"equivLower36Len\":{:.2},\"equivPin10Len\":{:.2},\"uniqueNodes\":{},\"uniqueVerbs\":{},\"uniqueSectors\":{},\"uniqueHarmonics\":{},\"onlineBreachProb100y\":{:.6e},\"offlineCrackYearsLog10\":{:.4},\"strengthTier\":\"{}\"}}",
-        to_hex(&commit),
-        to_hex(&canonical),
+fn parse_and_evaluate_palace(data: &[u8]) -> Result<String, u32> {
+    let h = parse_header(data, 6)?;
+    let moves: Vec<PalaceMove> = h
+        .moves
+        .chunks_exact(6)
+        .map(|c| PalaceMove {
+            locus: c[0],
+            item: c[1],
+            action: c[2],
+            view: c[3],
+            tint: c[4],
+            cadence: c[5],
+        })
+        .collect();
+    debug_assert_eq!(moves.len(), h.move_count);
+
+    if validate_palace_sequence(h.scene_id, h.use_cadence, h.duration_ms, &moves).is_err() {
+        return Err(5);
+    }
+    let canonical = encode_palace_canonical(h.scene_id, h.use_cadence, &moves).map_err(|_| 6u32)?;
+    let commit = sequence_commitment(h.tenant, h.user, &canonical);
+    let report =
+        analyze_palace_sequence(&moves, h.use_cadence, &LockoutPolicy::default(), 1_000_000.0);
+    Ok(report_json(&to_hex(&commit), &to_hex(&canonical), &report))
+}
+
+fn report_json(commitment_hex: &str, canonical_hex: &str, report: &EntropyReport) -> String {
+    format!(
+        "{{\"ok\":true,\"protocol\":{},\"commitmentHex\":\"{}\",\"canonicalHex\":\"{}\",\"moveCount\":{},\"statesPerMove\":{},\"combinatorialBits\":{:.4},\"effectiveMinBits\":{:.4},\"spaceLog10\":{:.4},\"effectiveSpaceLog10\":{:.4},\"equivAscii95Len\":{:.2},\"equivAlnum62Len\":{:.2},\"equivLower36Len\":{:.2},\"equivPin10Len\":{:.2},\"uniqueNodes\":{},\"uniqueVerbs\":{},\"uniqueSectors\":{},\"uniqueHarmonics\":{},\"uniqueItems\":{},\"onlineBreachProb100y\":{:.6e},\"offlineCrackYearsLog10\":{:.4},\"strengthTier\":\"{}\"}}",
+        report.protocol,
+        commitment_hex,
+        canonical_hex,
         report.move_count,
         report.states_per_move,
         report.combinatorial_bits,
@@ -224,11 +299,14 @@ fn parse_and_evaluate(data: &[u8]) -> Result<String, u32> {
         report.unique_verbs,
         report.unique_sectors,
         report.unique_harmonics,
+        report.unique_items,
         report.online_breach_prob_100y,
         report.offline_crack_years_log10,
         report.strength_tier,
-    ))
+    )
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_palace;

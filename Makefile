@@ -1,6 +1,6 @@
-.PHONY: rust-image build-wasm test-rust check-rust build test coverage serve clean
+.PHONY: math-tables math-tables-write rust-image build-wasm test-rust check-rust build test coverage serve clean
 
-RUST_IMAGE := localhost/pazzle-rust-wasm:1.1.0
+RUST_IMAGE := localhost/pazzle-rust-wasm:2.0.0
 
 rust-image:
 	podman build -t $(RUST_IMAGE) -f containers/Containerfile.rust .
@@ -29,3 +29,10 @@ serve:
 
 clean:
 	rm -rf dist coverage target .pazzle-data
+
+# Print the WASM-derived math tables, or refresh the generated blocks in docs/mathematical-proof.md.
+math-tables:
+	node docs/tools/generate-math-tables.ts
+
+math-tables-write:
+	node docs/tools/generate-math-tables.ts --write-doc

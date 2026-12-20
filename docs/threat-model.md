@@ -1,26 +1,49 @@
-# Pazzle Threat Model (`v1.1.0`)
+# Pazzle threat model (`v2.0.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
-## Trust Boundaries
+Pazzle is a local prototype. This model describes the controls in the code; it is not the result of an external security review.
 
-1. **Untrusted Browser Boundary:** All client HTTP payloads, headers, cookies, and move sequences are treated as untrusted by the Node.js verifier. Client-side WASM entropy calculation is for live user feedback only; the server independently re-runs `pazzle_core.wasm` on every enrollment and verification request.
-2. **Persistence Boundary (`pazzle.sqlite`):** Treated as potentially readable in a backup-leak scenario. Raw sequences are never persisted; verifiers use Argon2id (`64 MiB`, `3 passes`) with unique 256-bit salts and an out-of-band 256-bit HMAC server pepper (`PAZZLE_PEPPER_KEY`). Account metadata is encrypted with AES-256-GCM (`PAZZLE_ENC_KEY`).
-3. **Browser DOM & Session Boundary:** Protected against XSS and CSRF via strict CSP (no inline scripts or `eval`), zero unsafe DOM sinks (`innerHTML` banned), `HttpOnly; SameSite=Strict` session cookies, and constant-time double-submit CSRF tokens.
+## Trust boundaries
 
-## What the palace changes
+1. **Untrusted browser boundary:** All client HTTP payloads, headers, cookies and move sequences are untrusted. The entropy shown in the browser is feedback only; the server re-runs `pazzle_core.wasm` on every analysis, enrollment, verification and rotation request, including protocol and range validation.
+2. **Persistence boundary (`pazzle.sqlite`):** Treated as readable in a backup-leak scenario. Raw sequences are never stored. Verifiers use Argon2id (`64 MiB`, `3 passes`) with unique 256-bit salts and a separate 256-bit HMAC server pepper (`PAZZLE_PEPPER_KEY`). Account metadata is encrypted with AES-256-GCM (`PAZZLE_ENC_KEY`). The `protocol` column is stored in clear; it says which move shape an account uses, not what the moves are.
+3. **Browser DOM and session boundary:** Strict CSP (no inline scripts or `eval`), no unsafe DOM sinks (`innerHTML` is banned), `HttpOnly; SameSite=Strict` session cookies and constant-time double-submit CSRF tokens.
 
-| Boundary | Design and limits | Status |
-|---|---|---|
-| Study and practice | The draft and replay stay in browser memory. Changing worlds or tabs discards the active draft. No claim of secure memory erasure. | PROTOTYPE |
-| Review | The eye control reveals the ordered route. The review is not available in sign-in. Use a private screen; the visible figures and your actions can be observed. | PROTOTYPE |
-| Submission | The verifier receives the full ordered moves. A one-use challenge does not make a reusable sequence phishing-resistant. The duration field is supplied by the client. | PROTOTYPE |
-| Counts and scoring | Names and rooms add no independent secret choices. No guaranteed min-entropy or human recall rate follows from a policy score. | PROTOTYPE |
-| Data and retries | SQLite persists verifier and retry state. Profile or counter differences can reveal account state. Local key files share the default data directory with the database; protect the whole directory. | PROTOTYPE |
+## STRIDE analysis and mitigations
 
-## Security Roadmap (`TODO(security)`)
+| Threat category | Attack scenario | Mitigation | Status |
+|---|---|---|---|
+| Spoofing | Online brute-force guessing of a sequence or journey | Exponential backoff (`2 s` doubling to `24 h`) with quiet auto-reset caps an optimal attacker at `533,810` attempts in 100 years under Enterprise Standard; enrollment floor of 60 effective bits (78 for High Assurance) | `IMPLEMENTED` |
+| Spoofing | Guessing popular journeys first (walk the numbered stations, favourite things, first palace) | The effective estimate discounts walk-order steps, same-zone steps and reused things, and enforces the policy floor. It does not model which things or stations are popular; see "Limits of the entropy model" | `IMPLEMENTED` (partial) |
+| Spoofing | Replay of a captured `/api/verify` payload | 256-bit single-use challenge nonce with 60 s TTL, consumed atomically before verification | `IMPLEMENTED` |
+| Spoofing | Account enumeration through timing, scene or protocol hints | `/api/challenge` never discloses the scene or protocol; `/api/verify` runs a dummy Argon2id pass for missing accounts; a wrong-protocol sign-in returns the same `401 AUTH_FAILED` as a wrong sequence | `IMPLEMENTED` |
+| Spoofing | Protocol confusion or downgrade (send a protocol 1 sequence to a protocol 2 account, or the reverse) | The protocol is the first canonical byte, so the commitments cannot match; the attempt counts as a failure. Protocol 1 accounts remain at protocol 1 strength until the owner rotates | `IMPLEMENTED` |
+| Tampering | Cross-site request forgery on state changes | Double-submit CSRF cookie + `X-CSRF-Token` header checked with `crypto.timingSafeEqual` on every `POST` and `DELETE` | `IMPLEMENTED` |
+| Tampering | SQL injection or path traversal | Parameterized `node:sqlite` statements for all user data (the `protocol` migration is a fixed statement with no user input); `path.resolve` + `base + path.sep` containment for static files | `IMPLEMENTED` |
+| Tampering | Malformed or out-of-range protocol fields | Server validation (`INVALID_PROTOCOL`, `INVALID_SCENE`, `INVALID_MOVE_BOUNDS`) and a second validation in the Rust core before canonicalization | `IMPLEMENTED` |
+| Repudiation | Disputed sign-in, lockout or policy change | `audit_events` in SQLite (`ENROLL`, `AUTH_SUCCESS`, `AUTH_FAIL`, `LOCKOUT_TRIGGERED`, `AUTO_RESET`, `ROTATE_SEQUENCE` with the new protocol, `POLICY_UPDATE`, `LOGOUT`, `ACCOUNT_DELETED`) | `IMPLEMENTED` |
+| Information disclosure | XSS token theft or PII leak | `HttpOnly` session cookies (never in `localStorage` or `sessionStorage`); masked usernames in the UI; no secrets or sequences logged | `IMPLEMENTED` |
+| Information disclosure | Offline database theft | Peppered Argon2id verifiers, AES-256-GCM metadata and SHA-256 hashed session tokens | `IMPLEMENTED` |
+| Information disclosure | Study or practice data left on the device | Study and blind practice are compared on the device and are not sent to the server | `IMPLEMENTED` |
+| Denial of service | Flooding Argon2id verification or lockout griefing | Per-IP sliding-window rate limiting (`429 Retry-After`); 64 KB body cap; quiet-window auto-reset prevents permanent lockout | `IMPLEMENTED` |
+| Elevation of privilege | Cross-account access (IDOR/BOLA) or memory corruption | Session-scoped account lookup on every mutation; `#![deny(unsafe_code)]` Rust core with no raw pointer operations | `IMPLEMENTED` |
 
-- `TODO(security)`: Add optional OAuth 2.0 / OIDC federation bridge so enterprise identity providers can consume Pazzle alongside a verified primary factor.
-- `TODO(security)`: Add optional hardware FIDO2/WebAuthn MFA step-up for privileged admin actions and lockout override workflows.
-- `TODO(security)`: Add a server-side compromised-sequence blocklist (salted Bloom filter of common demo patterns) alongside the route diversity score.
-- `TODO(security)`: In production deployments behind TLS 1.3, set `PAZZLE_SECURE_COOKIES=1` to activate `__Host-` cookie prefixes and load `PAZZLE_PEPPER_KEY` / `PAZZLE_ENC_KEY` from a hardware KMS rather than local keyfiles.
+## Observation and shoulder surfing
+
+A memory-palace journey is shown on screen while you perform it: the camera moves, things appear at stations and act. Anyone who can see the screen, or record it, can learn the journey. The protocol 1 worlds are in the same position, although subtle modifier keys (`Z/X/C/V`, `Shift/Alt`) leave less on screen. Pazzle has no measured resistance to observation and makes no claim of it. Sign in where nobody can watch, and treat a journey you have shown anyone as known.
+
+## Limits of the entropy model
+
+- The effective estimate uses fixed discounts chosen by hand. It is not fitted to real user data, because no user study has been run.
+- It treats all 24 stations and all 24 things in a palace as equally likely. People will favour some of them.
+- A strict walk-order journey loses only part of its station credit (55% per walk step). An attacker who guesses "walk order from station x" removes nearly all station entropy. The mean for walk-order journeys with otherwise random fields is still about 108 bits, so the policy floor does not catch them; the lockout bound is what protects them online.
+- Numbers and proofs: [mathematical-proof.md](mathematical-proof.md), section 2.5.
+
+## Security roadmap (`TODO(security)`)
+
+- `TODO(security)`: Optional OAuth 2.0 / OIDC federation so identity providers can use Pazzle as a primary or step-up factor.
+- `TODO(security)`: Optional hardware FIDO2/WebAuthn step-up for administrative actions and lockout overrides.
+- `TODO(security)`: Server-side blocklist of common journeys and sequences (for example a salted Bloom filter of walk-order patterns and demo sequences) next to the effective-entropy floor.
+- `TODO(security)`: Prompt protocol 1 accounts to rotate to a palace journey.
+- `TODO(security)`: Behind TLS 1.3, set `PAZZLE_SECURE_COOKIES=1` for `Secure` cookies with the `__Host-` prefix (or `__Secure-` scoped to the base path when `PAZZLE_BASE_PATH` is set) and load `PAZZLE_PEPPER_KEY` / `PAZZLE_ENC_KEY` from a hardware KMS instead of local key files.

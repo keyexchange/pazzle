@@ -55,6 +55,10 @@ export function svgEl(
   return node;
 }
 
+export function clearChildren(parent: Element): void {
+  parent.replaceChildren();
+}
+
 export function formatDurationMs(ms: number): string {
   const clamped = Math.max(0, ms);
   if (clamped < 60_000) {

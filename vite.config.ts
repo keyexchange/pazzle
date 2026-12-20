@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  // Relative asset URLs so the built app can be served at / or under a subpath such as /pazzle/.
+  base: "./",
   server: {
     host: "127.0.0.1",
     port: 5173,

@@ -1,390 +1,1321 @@
-import './ui/styles.css';
-import {SequenceRecorder, MAX_SEQUENCE_DURATION_MS} from './core/sequenceRecorder.ts';
-import {sameRoute} from './core/rehearsal.ts';
-import {SCENE_CATALOG, getSceneById, ROOMS} from './scenes/catalog.ts';
-import type {RendererFactory} from './scenes/engine.ts';
-import {ApiError, PazzleApiClient} from './services/apiClient.ts';
-import type {AppTab, AuditEventInfo, LockoutPolicyInfo, PublicAccountInfo, SequencePayload} from './types.ts';
-import {renderMathLab, renderMoveList, renderVaultPanel} from './ui/components.ts';
-import {el, formatDurationMs} from './ui/dom.ts';
-import {icon} from './ui/icons.ts';
-import {button, Palace, tool} from './ui/palace.ts';
-import {PazzleWasmEngine} from './wasm/loader.ts';
+import "./ui/styles.css";
+import { checkPalacePractice, type PracticeResult } from "./core/rehearsal.ts";
+import {
+  MAX_SEQUENCE_DURATION_MS,
+  MIN_SEQUENCE_MOVES,
+  PalaceRecorder,
+  SequenceRecorder,
+} from "./core/sequenceRecorder.ts";
+import { HARMONIC_LABELS, SECTOR_LABELS, VERB_LABELS, getSceneById } from "./scenes/catalog.ts";
+import { Pazzle3DEngine, type RendererFactory } from "./scenes/engine.ts";
+import { PalaceEngine } from "./scenes/palaceEngine.ts";
+import { type ThumbRendererFactory, createThumbRenderer, renderThingThumbnails } from "./scenes/thumbnails.ts";
+import { ACTION_LABELS, TINT_LABELS, VIEW_LABELS, getPalaceById } from "./scenes/palaces.ts";
+import { ApiError, PazzleApiClient } from "./services/apiClient.ts";
+import type {
+  AppTab,
+  AuditEventInfo,
+  LockoutPolicyInfo,
+  LockoutProfileId,
+  LockoutStateInfo,
+  PalaceSequencePayload,
+  PublicAccountInfo,
+} from "./types.ts";
+import {
+  renderEntropyPanel,
+  renderLockoutBanner,
+  renderLogo,
+  renderMathLab,
+  renderMoveList,
+  renderSceneStrip,
+  renderVaultPanel,
+} from "./ui/components.ts";
+import { clearChildren, el, formatDurationMs } from "./ui/dom.ts";
+import {
+  type FlowStep,
+  actionChips,
+  applyThumbnails,
+  centerSelected,
+  describeStation,
+  renderPalaceEntropy,
+  renderPalaceMoveList,
+  renderPalaceStrip,
+  renderStationPicker,
+  renderStepBar,
+  renderThingTray,
+  setPressed,
+  setTraySelection,
+  tintChips,
+} from "./ui/palaceUi.ts";
+import { type HashOptions, mountShowcase, parseHash } from "./ui/showcase.ts";
+import type { ProtocolVersion, WasmEntropyEvaluation } from "./wasm/loader.ts";
+import { PazzleWasmEngine } from "./wasm/loader.ts";
 
-interface Options {
+export interface BootstrapOptions {
   root: HTMLElement;
   wasm: PazzleWasmEngine;
   api: PazzleApiClient;
   rendererFactory?: RendererFactory;
+  reducedMotion?: boolean;
+  hash?: HashOptions;
+  /** Paints tray portraits. Defaults to a real WebGL painter unless a test renderer is injected. */
+  thumbFactory?: ThumbRendererFactory | null;
 }
 
-function impossibleRhythm({useCadence, moves}: Pick<SequencePayload,'moves'|'useCadence'>) {
-  // The first cadence is always zero. Later buckets have these minimum delays.
-  return useCadence && moves.reduce((ms,m)=>ms + [0,600,1400][m.cadence]!,0) > MAX_SEQUENCE_DURATION_MS;
+const FALLBACK_POLICY: LockoutPolicyInfo = {
+  id: "enterprise",
+  label: "Enterprise Standard",
+  description: "",
+  graceAttempts: 3,
+  baseDelayMs: 2000,
+  multiplier: 2,
+  maxDelayMs: 86_400_000,
+  autoResetQuietMs: 86_400_000,
+  minEffectiveBits: 60,
+};
+
+interface DragState {
+  thing: number;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  ghost: HTMLElement | null;
 }
 
-function modal(title: string, ...children: Node[]) {
-  const dialog = el('dialog',{'aria-label':title},el('header',{},el('h2',{},title),
-    tool('Close','close',()=>dialog.close())), ...children);
-  dialog.onclose = () => dialog.remove();
-  document.body.append(dialog);
-  dialog.showModal();
-  return dialog;
-}
-
-function help(world: number) {
-  const reference = el('details',{},el('summary',{},'Find an original landmark'));
-  getSceneById(world).nodes.forEach(node => reference.append(el('p',{},
-    `${node.formerName} → ${ROOMS[node.cluster]} · ${node.name}`)));
-  modal('How to play',
-    el('h3',{},'Make a story'),el('p',{},'Pick a world. Imagine a character doing something unexpected with an object in the next room. Picture where they stand, not just what they look like.'),
-    el('h3',{},'Choose each move'),el('p',{},'Select a gesture and harmonic, then choose a figure once. They stay selected until you change them. Double is a gesture, not two clicks. Turn the view to add a direction. Switching rooms keeps your route; changing worlds clears it.'),
-    el('h3',{},'Walk it again'),el('p',{},'Build at your own pace. Then repeat the same moves in ten seconds from the first to the last. Recall starts in the courtyard with Tap, Pure and North · Low. Practice never submits a route.'),
-    el('p',{},'Use A S D F for rooms, arrows and Enter for figures, 1–6 for gestures, Z X C V for harmonics, Q E to turn, and W to change height.'),reference,
-    el('a',{href:'/docs/',target:'_blank', rel:'noopener'},'Read the guide'));
-}
-
-function field(id: string, label: string, value: string, pattern: string) {
-  const input = el('input',{id, name:id, value, required:true, maxlength:'32', pattern, autocomplete:'off'});
-  return {input, label:el('label',{class:'field'},label,input)};
-}
-
-const tabs = [['enroll','Create key'],['signin','Sign in'],['practice','Practice'],['vault','Vault']] as const;
 export class PazzleApp {
-  private root: HTMLElement;
-  private api: PazzleApiClient;
-  private wasm: PazzleWasmEngine;
-  private renderer?: RendererFactory;
-  private recorder: SequenceRecorder;
-  private palace?: Palace;
-  private timer?: ReturnType<typeof setInterval>;
-  private tab: AppTab = 'enroll';
-  private world = 0;
-  private account: PublicAccountInfo | null = null;
-  private events: AuditEventInfo[] = [];
+  private readonly root: HTMLElement;
+  private readonly wasm: PazzleWasmEngine;
+  private readonly api: PazzleApiClient;
+  private readonly rendererFactory?: RendererFactory;
+  private readonly hash: HashOptions;
+  private readonly thumbFactory: ThumbRendererFactory | null;
+  private thumbs = new Map<number, string[]>();
+
+  // Memory palace (protocol 2)
+  private readonly study: PalaceRecorder;
+  private readonly run: PalaceRecorder;
+  private palaceEngine: PalaceEngine | null = null;
+  private palaceId = 0;
+  private step: FlowStep = "study";
+  private selectedThing = 0;
+  private selectedAction = 0;
+  private selectedTint = 0;
+  private currentView = 0;
+  private hoverText = "Point at a numbered station";
+  private studyEval: WasmEntropyEvaluation | null = null;
+  private practice: PracticeResult | null = null;
+  private passedPayload: PalaceSequencePayload | null = null;
+  private walking = false;
+  private drag: DragState | null = null;
+
+  // Shape worlds (protocol 1), kept for existing keys
+  private readonly legacy: SequenceRecorder;
+  private legacyEngine: Pazzle3DEngine | null = null;
+  private legacyMode = false;
+  private legacySceneId = 0;
+  private legacyVerb = 0;
+  private legacyHarmonic = 0;
+  private legacySector = 0;
+  private legacyEval: WasmEntropyEvaluation | null = null;
+  private legacyHover = "Hover or press Tab to pick a shape";
+
+  private activeTab: AppTab = "enroll";
+  private tenantId = "acme-corp";
+  private username = "";
+  private displayName = "";
+  private lockoutProfile: LockoutProfileId = "enterprise";
+  private useCadence = false;
+
   private policies: LockoutPolicyInfo[] = [];
-  private study?: SequencePayload;
-  private tenant = '';
-  private username = '';
-  private lockedUntil = 0;
-  private count = el('span',{class:'count','aria-live':'polite'});
-  private slots = el('div',{class:'slots','aria-hidden':'true'});
-  private advice = el('p',{class:'advice'});
-  private clock = el('span',{class:'clock'});
-  private status = el('p',{class:'status',role:'status'});
-  private undo = tool('Undo last move','undo',()=>{this.recorder.undoLast(); this.refresh();});
-  private reset = tool('Start over','reset',()=>this.restart());
-  private preview = tool('Review route','eye',()=>{
-    const {moves,useCadence} = this.recorder.snapshot();
-    modal('Your story',el('p',{},'Picture each pair, then look away. The numbered lines are the exact moves.'),
-      renderMoveList(this.world,moves,useCadence));
-  });
-  private submit = button('Test my memory','arrow',()=>this.advance(),'primary');
+  private account: PublicAccountInfo | null = null;
+  private auditEvents: AuditEventInfo[] = [];
+  private lockoutInfo: LockoutStateInfo | null = null;
+  private runEval: WasmEntropyEvaluation | null = null;
+  private statusMessage: { kind: "info" | "ok" | "warn" | "error"; text: string } | null = null;
+  private theme: "light" | "dark" = "light";
+  private readonly reducedMotion: boolean;
 
-  constructor({root,api,wasm,rendererFactory}: Options) {
-    this.root = root;
-    this.api = api;
-    this.wasm = wasm;
-    this.renderer = rendererFactory;
-    this.recorder = new SequenceRecorder(wasm);
-    let theme = 'night';
-    try { theme = window.localStorage.getItem('pazzle-theme') ?? theme; }
-    catch { /* Theme storage can be unavailable in private browsing. */ }
-    document.documentElement.dataset.theme = theme;
+  private labMoves = 8;
+  private labCadence = false;
+  private labPolicyId = "enterprise";
+  private labProtocol: ProtocolVersion = 2;
+
+  private timerIntervalId: ReturnType<typeof setInterval> | null = null;
+  private lockoutIntervalId: ReturnType<typeof setInterval> | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  constructor(options: BootstrapOptions) {
+    this.root = options.root;
+    this.wasm = options.wasm;
+    this.api = options.api;
+    this.rendererFactory = options.rendererFactory;
+    this.hash = options.hash ?? parseHash("");
+    this.thumbFactory = options.thumbFactory !== undefined ? options.thumbFactory : options.rendererFactory ? null : createThumbRenderer;
+    this.reducedMotion = options.reducedMotion ?? this.detectReducedMotion();
+    this.palaceId = this.hash.palace ?? 0;
+    this.study = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, false);
+    this.run = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, true);
+    this.legacy = new SequenceRecorder(this.wasm, 0, this.useCadence);
+    if (this.hash.tab === "signin" || this.hash.tab === "lab" || this.hash.tab === "vault") {
+      this.activeTab = this.hash.tab;
+    }
+    this.theme = this.hash.theme ?? this.detectInitialTheme();
+    document.documentElement.setAttribute("data-theme", this.theme);
+    globalThis.addEventListener("pointermove", this.onWindowPointerMove);
+    globalThis.addEventListener("pointerup", this.onWindowPointerUp);
   }
 
-  async init() {
+  private detectReducedMotion(): boolean {
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  private detectInitialTheme(): "light" | "dark" {
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  async init(): Promise<void> {
     try {
-      this.policies = (await this.api.listPolicies()).policies;
-      await this.session();
+      const [polRes, sessRes] = await Promise.all([this.api.listPolicies(), this.api.getSession()]);
+      this.policies = polRes.policies;
+      this.account = sessRes.account;
+      this.auditEvents = sessRes.auditEvents;
+      if (this.policies.length > 0) {
+        this.labPolicyId = this.policies[0]!.id;
+      }
     } catch {
-      this.status.textContent = 'Server unavailable. You can still practice locally.';
+      this.statusMessage = { kind: "error", text: "Could not reach the Pazzle server. Start the server and reload." };
+    }
+    this.render();
+    if (this.hash.demo > 0 && this.activeTab === "enroll") {
+      this.placeDemoJourney(this.hash.demo);
+      if (this.hash.practice) {
+        this.setStep("practice");
+      }
+    }
+    if (this.hash.walk) {
+      this.walkRoute();
+    }
+    this.startTimers();
+  }
+
+  destroy(): void {
+    if (this.timerIntervalId !== null) {
+      clearInterval(this.timerIntervalId);
+      this.timerIntervalId = null;
+    }
+    if (this.lockoutIntervalId !== null) {
+      clearInterval(this.lockoutIntervalId);
+      this.lockoutIntervalId = null;
+    }
+    globalThis.removeEventListener("pointermove", this.onWindowPointerMove);
+    globalThis.removeEventListener("pointerup", this.onWindowPointerUp);
+    this.disposeEngines();
+  }
+
+  // ------------------------------------------------------------ public actions
+
+  toggleTheme(): void {
+    this.theme = this.theme === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", this.theme);
+    this.render();
+  }
+
+  setTab(tab: AppTab): void {
+    this.activeTab = tab;
+    this.statusMessage = null;
+    this.lockoutInfo = null;
+    this.legacyMode = false;
+    this.run.reset();
+    this.runEval = null;
+    if (tab === "signin") {
+      this.step = "study";
     }
     this.render();
   }
 
-  private async session() {
-    const session = await this.api.getSession();
-    this.account = session.account;
-    this.events = session.auditEvents;
+  getPalaceEngine(): PalaceEngine | null {
+    return this.palaceEngine;
   }
 
-  destroy() {
-    clearInterval(this.timer);
-    this.palace?.dispose();
-    this.palace = undefined;
-    this.study = undefined;
-    this.recorder.reset();
+  getLegacyEngine(): Pazzle3DEngine | null {
+    return this.legacyEngine;
   }
 
-  setTab(tab: AppTab) {
-    this.tab = tab;
-    this.status.textContent = '';
+  selectPalace(id: number): void {
+    this.palaceId = id;
+    this.study.setPalace(id);
+    this.run.setPalace(id);
+    this.studyEval = null;
+    this.runEval = null;
+    this.practice = null;
+    this.passedPayload = null;
+    this.step = "study";
+    this.selectedThing = 0;
+    this.walking = false;
+    this.palaceEngine?.loadPalace(id);
+    this.hoverText = describeStation(id, null);
     this.render();
   }
 
-  private header() {
-    const nav = el('nav',{'aria-label':'Main'});
-    for (const [id,label] of tabs) {
-      const b = el('button',{'aria-pressed':String(this.tab === id)},label);
-      b.onclick = () => { if (id !== this.tab) this.setTab(id); };
-      nav.append(b);
+  setStep(step: FlowStep): void {
+    this.step = step;
+    this.statusMessage = null;
+    this.practice = step === "practice" ? null : this.practice;
+    this.run.reset();
+    this.runEval = null;
+    this.stopWalk();
+    this.render();
+  }
+
+  selectThing(index: number): void {
+    this.selectedThing = ((index % 24) + 24) % 24;
+    setTraySelection(this.root.querySelector("[data-role='tray']"), this.selectedThing);
+    this.updateHud();
+  }
+
+  selectAction(id: number): void {
+    this.selectedAction = id;
+    setPressed(this.root.querySelector("[data-role='actions']"), id);
+  }
+
+  selectTint(id: number): void {
+    this.selectedTint = id;
+    setPressed(this.root.querySelector("[data-role='tints']"), id);
+  }
+
+  /** Is the visible scene recording into the untimed study journey? */
+  private isStudy(): boolean {
+    return this.activeTab === "enroll" && this.step === "study";
+  }
+
+  private activeRecorder(): PalaceRecorder {
+    return this.isStudy() || (this.activeTab === "enroll" && this.step === "enroll") ? this.study : this.run;
+  }
+
+  /** One move: the selected thing goes to this station with the sticky action, tint and view. */
+  placeAt(station: number): void {
+    if (this.walking || (this.activeTab === "enroll" && this.step === "enroll")) {
+      return;
     }
-    const theme = tool('Switch theme','sun',()=>{
-      const next = document.documentElement.dataset.theme === 'night' ? 'light' : 'night';
-      document.documentElement.dataset.theme = next;
-      try { window.localStorage.setItem('pazzle-theme',next); } catch { /* Keep this page's choice. */ }
+    const rec = this.activeRecorder();
+    const res = rec.recordMove({
+      locus: station,
+      item: this.selectedThing,
+      action: this.selectedAction,
+      view: this.currentView,
+      tint: this.selectedTint,
+      tenantId: this.tenantId || "acme-corp",
+      username: this.username || "preview-user",
     });
-    theme.append(icon('moon'));
-    return el('header',{class:'topbar'},el('div',{class:'bar'},
-      el('div',{class:'wordmark'},el('img',{src:'/castle.svg',alt:''}),'Pazzle'),nav,
-      el('div',{class:'utility'},button('How to play','help',()=>help(this.world),'help'),theme)));
+    if (!res.accepted) {
+      this.statusMessage = { kind: "warn", text: res.reason! };
+      this.renderSidePanel();
+      return;
+    }
+    if (rec === this.study) {
+      this.studyEval = res.evaluation;
+      this.passedPayload = null;
+      this.practice = null;
+    } else {
+      this.runEval = res.evaluation;
+    }
+    this.statusMessage = null;
+    this.palaceEngine?.pulse(station, this.selectedTint);
+    this.syncPlacements();
+    if (this.activeTab === "enroll" && this.step === "practice" && res.state.moves.length === this.study.snapshot().moves.length) {
+      this.checkPractice();
+      return;
+    }
+    this.renderSidePanel();
   }
 
-  private worldPicker() {
-    const grid = el('div',{class:'worlds'});
-    const dialog = modal('Choose a world',el('p',{},'Changing worlds clears the current route.'),grid);
-    for (const world of SCENE_CATALOG) {
-      const b = el('button',{'aria-pressed':String(world.id === this.world)},
-        el('img',{alt:'',src:`/palace/world${world.id}.webp`}),world.title);
-      b.onclick = () => {
-        dialog.close();
-        if (this.world !== world.id) {
-          this.world = world.id;
-          this.recorder.setScene(this.world);
-          this.setTab(this.tab);
-        }
-      };
-      grid.append(b);
-    }
+  checkPractice(): PracticeResult {
+    const result = checkPalacePractice(this.study.toPayload(), this.run.toPayload());
+    const snap = this.run.snapshot();
+    const inTime = !snap.expired;
+    const ok = result.ok && inTime;
+    this.practice = ok ? result : { ...result, ok: false, message: inTime ? result.message : "Out of time. The journey has to fit in 10 seconds." };
+    this.passedPayload = ok ? this.run.toPayload() : null;
+    this.statusMessage = ok
+      ? { kind: "ok", text: `Well done. ${result.message} in ${(snap.elapsedMs / 1000).toFixed(1)} s. You can enroll now.` }
+      : { kind: "warn", text: this.practice.message };
+    this.render();
+    return this.practice;
   }
 
-  private get composing() { return this.tab !== 'signin' && !this.study; }
-
-  private restart() {
-    this.recorder.setStudy(this.composing);
-    this.palace!.reset();
-    this.refresh();
+  undo(): void {
+    const rec = this.activeRecorder();
+    rec.undoLast();
+    const ev = rec.evaluateCurrent(this.tenantId || "acme-corp", this.username || "preview-user");
+    if (rec === this.study) {
+      this.studyEval = ev;
+      this.passedPayload = null;
+    } else {
+      this.runEval = ev;
+    }
+    this.syncPlacements();
+    this.renderSidePanel();
   }
 
-  private refresh() {
-    const snapshot = this.recorder.snapshot();
-    const n = snapshot.moves.length;
-    const goal = this.study?.moves.length ?? 6;
-    this.undo.disabled = !n;
-    this.preview.hidden = !this.composing;
-    this.preview.disabled = !n;
-    this.count.textContent = `${n} ${n === 1 ? 'move' : 'moves'}`;
-    this.slots.replaceChildren(...Array.from({length:Math.max(goal,n)},(_,i)=>
-      el('i',{class:i<n?'filled':''},i<n ? icon('lock') : String(i+1))));
-    this.advice.textContent = this.composing ? 'Pick a gesture, then a character or object.' : 'The timer starts on your first move.';
-    if (this.composing && n > 0) {
-      const result = this.recorder.evaluateCurrent(this.tenant,this.username);
-      if (result && this.tab === 'enroll') {
-        const min = this.policies[0]?.minEffectiveBits ?? Infinity;
-        this.advice.textContent = result.effectiveMinBits < min
-          ? 'For the standard policy, add moves or vary the gesture and view.' : 'Review your story or try it from memory.';
-      } else this.advice.textContent = 'Imagine the last two figures meeting. What happens next?';
+  startOver(): void {
+    const rec = this.activeRecorder();
+    rec.reset();
+    if (rec === this.study) {
+      this.studyEval = null;
+      this.passedPayload = null;
+      this.practice = null;
+    } else {
+      this.runEval = null;
     }
-    if (this.composing && impossibleRhythm(snapshot)) {
-      this.advice.textContent = 'These pauses need more than ten seconds. Turn off rhythm or shorten the route.';
-    }
-    this.submit.replaceChildren(icon('arrow'), this.composing ? 'Test my memory' : this.study ? 'Check my route' : 'Sign in');
-    this.tick();
+    this.statusMessage = null;
+    this.stopWalk();
+    this.syncPlacements();
+    this.renderSidePanel();
   }
 
-  private tick() {
-    const {elapsedMs,moves} = this.recorder.snapshot();
-    const wait = this.lockedUntil - Date.now();
-    this.clock.textContent = this.composing ? 'Untimed' : formatDurationMs(Math.max(0,MAX_SEQUENCE_DURATION_MS-elapsedMs));
-    if (this.tab === 'signin') {
-      if (this.submit.disabled && wait <= 0) this.advice.textContent = 'You can try again.';
-      this.submit.disabled = wait > 0 || !this.policies.length;
+  walkRoute(): boolean {
+    const eng = this.palaceEngine;
+    const moves = this.study.snapshot().moves;
+    if (!eng || !this.isStudyVisible() || moves.length === 0) {
+      return false;
     }
-    if (this.tab === 'signin' && wait > 0) this.advice.textContent = `Sign-in paused. Retry in ${formatDurationMs(wait)}.`;
-    else if (!this.composing && elapsedMs > MAX_SEQUENCE_DURATION_MS) {
-      this.advice.textContent = moves.length >= (this.study?.moves.length ?? 6) ? 'Time’s up. Submit these moves or start over.' : 'Time’s up. Start over to try again.';
-    }
+    this.walking = eng.startWalk(moves.map((m) => m.locus));
+    this.updateHud();
+    return this.walking;
   }
 
-  private advance() {
-    const sequence = this.recorder.toPayload();
-    if (this.composing) {
-      if (sequence.moves.length < 6) {
-        this.advice.textContent = 'Choose at least six figures. You can revisit any of them.';
+  stopWalk(): void {
+    this.walking = false;
+    this.palaceEngine?.stopWalk();
+  }
+
+  overview(): void {
+    this.walking = false;
+    this.palaceEngine?.resetView();
+  }
+
+  setUseCadence(on: boolean): void {
+    this.useCadence = on;
+    this.study.setUseCadence(on);
+    this.run.setUseCadence(on);
+    this.legacy.setUseCadence(on);
+    this.study.reset();
+    this.run.reset();
+    this.studyEval = null;
+    this.runEval = null;
+    this.passedPayload = null;
+    this.practice = null;
+    this.syncPlacements();
+    this.renderSidePanel();
+  }
+
+  /** Lay out a sample journey (used by `#demo=N` for screenshots); camera turns are real. */
+  placeDemoJourney(count: number): void {
+    const eng = this.palaceEngine;
+    if (!eng) {
+      return;
+    }
+    for (let i = 0; i < count; i += 1) {
+      if (i % 3 === 2) {
+        eng.stepOrbitAzimuth(1);
+      }
+      this.selectThing((i * 7 + 3) % 24);
+      this.selectAction(i % 6);
+      this.selectTint(i % 4);
+      this.placeAt((i * 5 + 1) % 24);
+    }
+    eng.resetView();
+  }
+
+  private isStudyVisible(): boolean {
+    return this.activeTab === "enroll" && this.step !== "practice";
+  }
+
+  private syncPlacements(): void {
+    const eng = this.palaceEngine;
+    if (!eng) {
+      return;
+    }
+    const moves = this.activeRecorder().snapshot().moves;
+    eng.setPlacements(moves.map((m) => ({ station: m.locus, thing: m.item, action: m.action, tint: m.tint })));
+    eng.setThingsHidden(!this.isStudyVisible());
+  }
+
+  // ------------------------------------------------------------ drag from tray
+
+  private readonly startDrag = (thing: number, e: PointerEvent): void => {
+    if (e.button !== 0 || this.walking) {
+      return;
+    }
+    this.drag = { thing, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, ghost: null };
+  };
+
+  private readonly onWindowPointerMove = (e: PointerEvent): void => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId) {
+      return;
+    }
+    if (!d.ghost) {
+      const dx = e.clientX - d.startX;
+      const dy = e.clientY - d.startY;
+      // Mostly vertical motion starts a drag; sideways motion scrolls the tray.
+      if (Math.hypot(dx, dy) < 10 || Math.abs(dy) < Math.abs(dx) * 0.6) {
         return;
       }
-      if (impossibleRhythm(sequence)) return;
-      this.study = sequence;
-      this.restart();
-      this.root.querySelector('.intro h1')!.textContent = 'Retrace your route';
-      this.root.querySelector('.intro p')!.textContent = 'Repeat your story from memory, in the same order.';
-      this.root.querySelector<HTMLInputElement>('#rhythm')!.disabled = true;
-      this.root.querySelector<HTMLElement>('.edit')!.hidden = false;
+      const thing = getPalaceById(this.palaceId).things[d.thing]!;
+      d.ghost = el("div", { class: "drag-ghost", "aria-hidden": "true" }, thing.name);
+      document.body.appendChild(d.ghost);
+      this.selectThing(d.thing);
+    }
+    d.ghost.style.transform = `translate(${Math.round(e.clientX)}px, ${Math.round(e.clientY)}px)`;
+  };
+
+  private readonly onWindowPointerUp = (e: PointerEvent): void => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.pointerId) {
       return;
     }
-    if (this.study && !sameRoute(this.study, sequence)) {
-      this.restart();
-      this.advice.textContent = 'Not quite. Try again or return to your story.';
+    this.drag = null;
+    if (!d.ghost) {
       return;
     }
-    if (this.tab === 'practice') {
-      this.restart();
-      this.advice.textContent = 'You remembered it! Repeat the route or start a new one.';
+    d.ghost.remove();
+    const station = this.palaceEngine?.stationAtClient(e.clientX, e.clientY) ?? null;
+    if (station !== null) {
+      this.placeAt(station);
+    }
+  };
+
+  // ------------------------------------------------------------ server calls
+
+  async submitEnroll(): Promise<void> {
+    const payload = this.passedPayload;
+    if (!payload) {
       return;
     }
-    if (sequence.moves.length < 6) {
-      this.advice.textContent = 'Play at least six moves before signing in.';
-      return;
+    try {
+      const res = await this.api.enroll({
+        tenantId: this.tenantId,
+        username: this.username,
+        displayName: this.displayName || this.username,
+        lockoutProfile: this.lockoutProfile,
+        sequence: payload,
+      });
+      this.account = res.account;
+      const sess = await this.api.getSession();
+      this.auditEvents = sess.auditEvents;
+      this.study.reset();
+      this.run.reset();
+      this.studyEval = null;
+      this.passedPayload = null;
+      this.practice = null;
+      this.step = "study";
+      this.statusMessage = {
+        kind: "ok",
+        text: `Enrolled ${res.account.displayName} with ${res.evaluation.effectiveMinBits.toFixed(1)} effective bits (like a ${res.evaluation.equivAscii95Len.toFixed(1)}-character random password).`,
+      };
+      this.activeTab = "vault";
+      this.render();
+    } catch (err) {
+      this.statusMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Enrollment failed." };
+      this.renderSidePanel();
     }
-    this.identity(sequence);
   }
 
-  private identity(sequence: SequencePayload) {
-    const create = this.tab === 'enroll';
-    const org = field('tenant-input','Organization ID',this.tenant,'[A-Za-z0-9][A-Za-z0-9\\-]{1,31}');
-    const user = field('username-input','Username',this.username,'[A-Za-z0-9][A-Za-z0-9._\\-]{2,31}');
-    const form = el('form',{},org.label,user.label);
-    const policy = el('select',{id:'policy-select'});
-    const display = el('input',{id:'display-input', maxlength:'48'});
-    const action = el('button',{type:'submit',class:'primary'},create?'Save key':'Sign in');
-    if (create) {
-      const score = this.recorder.evaluateCurrent(this.tenant,this.username)!.effectiveMinBits;
-      for (const p of this.policies) policy.append(el('option',{value:p.id},p.label));
-      const note = el('p',{role:'status'});
-      policy.onchange = () => {
-        const p = this.policies[policy.selectedIndex]!;
-        action.disabled = score < p.minEffectiveBits;
-        note.textContent = action.disabled ? 'Below this policy’s minimum. Start a new story with more varied moves.' : 'This route meets the selected policy. The score cannot predict how easily someone could guess it.';
-      };
-      form.append(el('label',{class:'field'},'Display name (optional)',display),
-        el('label',{class:'field'},'Retry policy',policy),note);
-      policy.dispatchEvent(new Event('change'));
-    }
-    const error = el('p',{role:'alert'});
-    form.append(error,action);
-    const dialog = modal(create?'Route matched. Save your key':'Sign in',form);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (action.disabled) return;
-      action.disabled = policy.disabled = true;
-      dialog.oncancel = e => e.preventDefault();
-      dialog.querySelector('button')!.disabled = true;
-      this.tenant = org.input.value;
-      this.username = user.input.value;
-      const params = {tenantId:this.tenant,username:this.username};
-      try {
-        if (create) {
-          await this.api.enroll({...params,sequence,displayName:display.value,lockoutProfile:this.policies[policy.selectedIndex]!.id});
-        } else {
-          const challenge = await this.api.challenge(params);
-          if (challenge.lockout.isLocked) {
-            this.lockedUntil = Date.now() + challenge.lockout.remainingMs;
-            this.restart();
-            dialog.close();
-            return;
-          }
-          await this.api.verify({...params,sequence,challengeNonce:challenge.challengeNonce});
+  async submitSignIn(): Promise<void> {
+    const payload = this.legacyMode ? this.legacy.toPayload() : this.run.toPayload();
+    try {
+      const chal = await this.api.challenge({ tenantId: this.tenantId, username: this.username });
+      this.lockoutInfo = chal.lockout;
+      if (chal.lockout.isLocked) {
+        this.statusMessage = { kind: "error", text: `Account locked for ${formatDurationMs(chal.lockout.remainingMs)}. Wait for the countdown.` };
+        this.renderSidePanel();
+        return;
+      }
+      const verified = await this.api.verify({
+        tenantId: this.tenantId,
+        username: this.username,
+        challengeNonce: chal.challengeNonce,
+        sequence: payload,
+      });
+      this.account = verified.account;
+      this.lockoutInfo = null;
+      const sess = await this.api.getSession();
+      this.auditEvents = sess.auditEvents;
+      this.resetRuns();
+      this.statusMessage = { kind: "ok", text: `Signed in as ${verified.account.displayName} in ${(payload.durationMs / 1000).toFixed(1)} s.` };
+      this.activeTab = "vault";
+      this.legacyMode = false;
+      this.render();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.details) {
+          this.lockoutInfo = {
+            isLocked: err.code === "ACCOUNT_LOCKED",
+            remainingMs: Number(err.details.remainingMs ?? 0),
+            failedAttempts: Number(err.details.failedAttempts ?? 0),
+            nextFailureDelayMs: Number(err.details.nextFailureDelayMs ?? 0),
+            autoResetAtMs: typeof err.details.autoResetAtMs === "number" ? err.details.autoResetAtMs : null,
+          };
         }
-        dialog.close();
-        this.destroy();
-        await this.session();
-        this.setTab('vault');
-      } catch (err) {
-        const message = err instanceof ApiError ? err.message : 'Could not reach the server. Try again.';
-        if (!create || !dialog.open) {
-          if (err instanceof ApiError && err.details?.remainingMs) this.lockedUntil = Date.now()+Number(err.details.remainingMs);
-          dialog.close();
-          this.setTab('signin');
-          this.status.textContent = message;
-        } else {
-          error.textContent = message;
-          action.disabled = policy.disabled = false;
-          dialog.oncancel = null;
-          dialog.querySelector('button')!.disabled = false;
+        this.statusMessage = { kind: "error", text: err.message };
+      } else {
+        this.statusMessage = { kind: "error", text: "Sign-in request failed." };
+      }
+      this.resetRuns();
+      this.renderSidePanel();
+    }
+  }
+
+  private resetRuns(): void {
+    this.run.reset();
+    this.runEval = null;
+    this.legacy.reset();
+    this.legacyEval = null;
+    this.legacyEngine?.clearTrail();
+    this.syncPlacements();
+  }
+
+  // ------------------------------------------------------------ legacy v1
+
+  setLegacyMode(on: boolean): void {
+    this.legacyMode = on;
+    this.statusMessage = null;
+    this.legacy.reset();
+    this.legacyEval = null;
+    this.render();
+  }
+
+  selectLegacyScene(id: number): void {
+    this.legacySceneId = id;
+    this.legacy.setScene(id);
+    this.legacyEval = null;
+    this.legacyEngine?.loadScene(id);
+    const strip = this.root.querySelector<HTMLElement>("[data-role='scene-strip-slot']");
+    if (strip) {
+      strip.replaceChildren(renderSceneStrip(id, (n) => this.selectLegacyScene(n)));
+    }
+    this.renderSidePanel();
+  }
+
+  handleLegacyActivation(nodeIndex: number, verbOverride?: number): void {
+    const res = this.legacy.recordMove({
+      node: nodeIndex,
+      verb: verbOverride ?? this.legacyVerb,
+      sector: this.legacySector,
+      harmonic: this.legacyHarmonic,
+      tenantId: this.tenantId || "acme-corp",
+      username: this.username || "preview-user",
+    });
+    if (!res.accepted) {
+      this.statusMessage = { kind: "warn", text: res.reason! };
+    } else {
+      this.legacyEval = res.evaluation;
+      this.legacyEngine?.triggerActivationEffect(nodeIndex, this.legacyHarmonic);
+      this.legacyEngine?.updateSequenceTrail(res.state.moves.map((m) => m.node));
+      this.statusMessage = null;
+    }
+    this.renderSidePanel();
+  }
+
+  // ------------------------------------------------------------ timers
+
+  private startTimers(): void {
+    this.timerIntervalId = setInterval(() => this.tickTimer(), 100);
+    this.lockoutIntervalId = setInterval(() => {
+      if (this.lockoutInfo && this.lockoutInfo.isLocked) {
+        const nextRemaining = Math.max(0, this.lockoutInfo.remainingMs - 500);
+        this.lockoutInfo = { ...this.lockoutInfo, remainingMs: nextRemaining, isLocked: nextRemaining > 0 };
+        const slot = this.root.querySelector<HTMLElement>("[data-role='lockout-slot']");
+        if (slot) {
+          slot.replaceChildren(...[renderLockoutBanner(this.lockoutInfo)].filter((n): n is HTMLElement => n !== null));
         }
       }
+    }, 500);
+  }
+
+  private timedSnapshot(): { startedAtMs: number | null; elapsedMs: number; expired: boolean } {
+    return this.legacyMode ? this.legacy.snapshot() : this.run.snapshot();
+  }
+
+  private timerText(snap: { startedAtMs: number | null; elapsedMs: number; expired: boolean }): string {
+    if (snap.startedAtMs === null) {
+      return "10.0 s, starts with your first move";
+    }
+    if (snap.expired) {
+      return "Time is up. Press Start over.";
+    }
+    return `${(Math.max(0, MAX_SEQUENCE_DURATION_MS - snap.elapsedMs) / 1000).toFixed(1)} s left`;
+  }
+
+  tickTimer(): void {
+    const fill = this.root.querySelector<HTMLElement>("[data-role='timer-fill']");
+    const label = this.root.querySelector<HTMLElement>("[data-role='timer-label']");
+    if (!fill || !label) {
+      return;
+    }
+    const snap = this.timedSnapshot();
+    const pct = Math.min(100, (snap.elapsedMs / MAX_SEQUENCE_DURATION_MS) * 100);
+    fill.style.width = `${pct.toFixed(1)}%`;
+    fill.setAttribute("data-state", snap.expired ? "error" : pct >= 75 ? "warn" : "ok");
+    label.textContent = this.timerText(snap);
+  }
+
+  // ------------------------------------------------------------ rendering
+
+  private disposeEngines(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.palaceEngine?.dispose();
+    this.palaceEngine = null;
+    this.legacyEngine?.dispose();
+    this.legacyEngine = null;
+  }
+
+  private policy(): LockoutPolicyInfo {
+    return this.policies.find((p) => p.id === this.lockoutProfile) ?? this.policies[0] ?? FALLBACK_POLICY;
+  }
+
+  private updateHud(): void {
+    const hover = this.root.querySelector<HTMLElement>("[data-role='hud-hover']");
+    if (hover) {
+      hover.textContent = this.legacyMode ? this.legacyHover : this.hoverText;
+    }
+    const view = this.root.querySelector<HTMLElement>("[data-role='hud-sector']");
+    if (view) {
+      view.textContent = this.legacyMode ? `View: ${SECTOR_LABELS[this.legacySector]!}` : `View: ${VIEW_LABELS[this.currentView]!}`;
+    }
+    const thing = this.root.querySelector<HTMLElement>("[data-role='hud-thing']");
+    if (thing) {
+      const t = getPalaceById(this.palaceId).things[this.selectedThing]!;
+      thing.textContent = `Holding: ${t.name}`;
+    }
+  }
+
+  renderSidePanel(): void {
+    const slot = this.root.querySelector<HTMLElement>("[data-role='side-column']");
+    if (!slot) {
+      return;
+    }
+    slot.replaceChildren(this.legacyMode ? this.buildLegacySide() : this.buildPalaceSide());
+    this.updateHud();
+    const walkBtn = this.root.querySelector<HTMLButtonElement>("[data-role='walk-btn']");
+    if (walkBtn) {
+      walkBtn.disabled = !this.isStudyVisible() || this.study.snapshot().moves.length === 0;
+    }
+  }
+
+  private accountFields(includeEnroll: boolean): HTMLElement {
+    const grid = el("div", { class: "form-grid" });
+    const field = (id: string, label: string, value: string, placeholder: string, auto: string | undefined, set: (v: string) => void): void => {
+      const input = el("input", { id, type: "text", value, placeholder, autocomplete: auto });
+      input.addEventListener("input", () => set(input.value));
+      grid.appendChild(el("div", { class: "field" }, el("label", { for: id }, label), input));
     };
-  }
-
-  private play() {
-    const palace = this.palace = new Palace(this.world, move => {
-      const result = this.recorder.recordMove(move);
-      this.refresh();
-      if (!result.accepted) this.advice.textContent = result.reason!;
+    field("tenant-input", "Organization ID", this.tenantId, "acme-corp", "organization", (v) => {
+      this.tenantId = v;
     });
-    const world = button(getSceneById(this.world).title,'down',()=>this.worldPicker(),'picker');
-    world.prepend(el('img',{src:`/palace/world${this.world}.webp`,alt:''}));
-    const title = this.tab === 'signin' ? 'Welcome back' : this.tab === 'practice' ? 'Practice a route' : 'Memory Palace';
-    const hint = this.tab === 'signin' ? 'Choose your world and replay your key in ten seconds.' : this.tab === 'practice' ? 'Practice here without saving a key or using sign-in attempts.' : 'Create your key with 6–16 moves. Then repeat it from memory in 10 seconds.';
-    const rhythm = el('input',{id:'rhythm',type:'checkbox',checked:this.recorder.snapshot().useCadence});
-    rhythm.onchange = () => {this.recorder.setUseCadence(rhythm.checked); this.refresh();};
-    const edit = button('Review original story','eye',()=>{
-      const route = this.study!;
-      const dialog = modal('Original story', renderMoveList(this.world,route.moves,route.useCadence),
-        button('Start a new story','reset',()=>{dialog.close();this.setTab(this.tab);},'btn'));
-      this.restart();
-    },'edit');
-    edit.hidden = true;
-    const panel = el('aside',{class:'panel'},
-      el('header',{},icon('route'),el('h2',{},'Your route'),this.count),
-      this.slots,el('div',{class:'rail'},icon('hold'),this.clock,this.preview,this.undo,this.reset),
-      palace.controls,el('label',{class:'rhythm'},rhythm,'Match the rhythm'),
-      el('div',{class:'message',role:'status'},icon('bulb'),this.advice),this.submit,edit);
-    this.root.append(el('main',{},el('div',{class:'intro'},el('div',{},el('h1',{},title),el('p',{},hint)),world),
-      el('div',{class:'layout'},palace.element,panel)));
-    palace.mount(this.renderer);
-    this.recorder.setStudy(this.composing);
-    this.submit.disabled = this.tab !== 'practice' && !this.policies.length;
-    this.refresh();
-    this.timer = setInterval(()=>this.tick(),100);
-  }
-
-  private render() {
-    this.destroy();
-    this.root.replaceChildren(this.header(),this.status);
-    if (this.tab === 'vault') {
-      const vault = renderVaultPanel(this.account,this.events,this.policies,{
-        onPolicyChange:async profile=>{
-          await this.api.updatePolicy(profile);
-          await this.session();
-          this.render();
-        },
-        onLogout:async()=>{await this.api.logout();this.signedOut();},
-        onDeleteRequest:()=>{
-          const dialog = modal('Delete account?',el('p',{},'This removes your saved key and ends all your sessions.'),
-            button('Delete permanently','close',async()=>{await this.api.deleteAccount();dialog.close();this.signedOut();},'btn btn-danger'));
-        },
+    field("username-input", "Username", this.username, "alice.chen", "username", (v) => {
+      this.username = v;
+    });
+    if (includeEnroll) {
+      field("display-input", "Display name", this.displayName, "Alice Chen", undefined, (v) => {
+        this.displayName = v;
       });
-      this.root.append(el('main',{},vault));
-    } else if (this.tab === 'lab') {
-      const lab = el('main');
-      const refresh = (n:number,c:boolean,p:string) => lab.replaceChildren(renderMathLab(this.wasm,this.policies,n,c,p,refresh));
-      refresh(8,false,this.policies[0]!.id);
-      this.root.append(lab);
-    } else this.play();
-    const footer = el('footer',{},'Pazzle · Prototype ',this.wasm.versionString());
-    if (this.policies.length) footer.append(button('Math & lockout lab','compass',()=>this.setTab('lab'),'help'));
-    this.root.append(footer);
+      const polSelect = el("select", { id: "policy-select" });
+      for (const p of this.policies) {
+        polSelect.appendChild(el("option", { value: p.id, selected: p.id === this.lockoutProfile }, `${p.label} (${p.minEffectiveBits}-bit minimum)`));
+      }
+      polSelect.addEventListener("change", () => {
+        this.lockoutProfile = polSelect.value as LockoutProfileId;
+        this.renderSidePanel();
+      });
+      grid.appendChild(el("div", { class: "field" }, el("label", { for: "policy-select" }, "Lockout and strength policy"), polSelect));
+    }
+    const cadence = el("input", { id: "cadence-check", type: "checkbox", checked: this.useCadence });
+    cadence.addEventListener("change", () => this.setUseCadence(cadence.checked));
+    grid.appendChild(el("label", { class: "checkbox-row", for: "cadence-check" }, cadence, "Use rhythm between moves (brisk, steady, measured)"));
+    return grid;
   }
 
-  private signedOut() {
-    this.account = null;
-    this.events = [];
-    this.username = this.tenant = '';
-    this.world = 0;
-    this.recorder = new SequenceRecorder(this.wasm);
-    this.setTab('signin');
+  private timerBlock(): HTMLElement {
+    const snap = this.timedSnapshot();
+    const fill = el("div", { class: "timer-bar-fill", "data-role": "timer-fill" });
+    fill.style.width = `${Math.min(100, (snap.elapsedMs / MAX_SEQUENCE_DURATION_MS) * 100).toFixed(1)}%`;
+    return el(
+      "div",
+      { class: "timer-block" },
+      el("div", { class: "hud-badge tabular", "data-role": "timer-label", "aria-live": "off" }, this.timerText(snap)),
+      el("div", { class: "timer-bar-track" }, fill),
+    );
+  }
+
+  private statusBlock(card: HTMLElement): void {
+    const lockoutSlot = el("div", { "data-role": "lockout-slot" });
+    const lockBanner = renderLockoutBanner(this.lockoutInfo);
+    if (lockBanner) {
+      lockoutSlot.appendChild(lockBanner);
+    }
+    card.appendChild(lockoutSlot);
+    if (this.statusMessage) {
+      card.appendChild(el("div", { class: "banner", "data-kind": this.statusMessage.kind, role: "status", "aria-live": "polite" }, this.statusMessage.text));
+    }
+  }
+
+  private button(label: string, onClick: () => void, opts: { primary?: boolean; disabled?: boolean; role?: string } = {}): HTMLButtonElement {
+    const btn = el("button", { type: "button", class: opts.primary ? "btn btn-primary" : "btn", disabled: opts.disabled, "data-role": opts.role }, label);
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  private buildPalaceSide(): HTMLElement {
+    const container = el("div");
+    const policy = this.policy();
+    const palace = getPalaceById(this.palaceId);
+    const studyMoves = this.study.snapshot().moves;
+    const runSnap = this.run.snapshot();
+    const card = el("section", { class: "card" });
+    const enrolling = this.activeTab === "enroll";
+
+    let title = "Sign in with your palace";
+    let subtitle = `Choose your palace, then repeat your journey within 10 seconds. You are in the ${palace.title}.`;
+    if (enrolling && this.step === "study") {
+      title = "Study your journey";
+      subtitle = "No clock here. Leave 6 to 16 things along the route, make each one do something, then walk it a few times.";
+    } else if (enrolling && this.step === "practice") {
+      title = "Practise from memory";
+      subtitle = `The things are hidden. Repeat all ${studyMoves.length} moves within 10 seconds. Turn the camera to the same views you used.`;
+    } else if (enrolling) {
+      title = "Enroll this journey";
+      subtitle = "Your practice run matched. Fill in your details and save.";
+    }
+    card.appendChild(el("h2", { class: "card-title" }, title));
+    card.appendChild(el("p", { class: "card-subtitle" }, subtitle));
+    card.appendChild(this.accountFields(enrolling && this.step !== "practice"));
+
+    const row = el("div", { class: "control-row" });
+    if (enrolling && this.step === "study") {
+      row.append(
+        this.button("Practise now", () => this.setStep("practice"), { primary: true, disabled: studyMoves.length < MIN_SEQUENCE_MOVES, role: "go-practice" }),
+        this.button("Undo", () => this.undo(), { disabled: studyMoves.length === 0, role: "undo" }),
+        this.button("Start over", () => this.startOver(), { disabled: studyMoves.length === 0, role: "start-over" }),
+      );
+    } else if (enrolling && this.step === "practice") {
+      card.appendChild(this.timerBlock());
+      row.append(
+        this.button("Check", () => this.checkPractice(), { primary: true, disabled: runSnap.moves.length === 0, role: "check" }),
+        this.button("Start over", () => this.startOver(), { role: "start-over" }),
+        this.button("Back to study", () => this.setStep("study"), { role: "back-study" }),
+      );
+      if (this.passedPayload) {
+        row.append(this.button("Go to enroll", () => this.setStep("enroll"), { role: "go-enroll" }));
+      }
+    } else if (enrolling) {
+      row.append(
+        this.button("Save and enroll", () => void this.submitEnroll(), { primary: true, disabled: this.passedPayload === null, role: "enroll" }),
+        this.button("Back to study", () => this.setStep("study"), { role: "back-study" }),
+      );
+    } else {
+      card.appendChild(this.timerBlock());
+      row.append(
+        this.button("Sign in", () => void this.submitSignIn(), { primary: true, disabled: runSnap.moves.length < MIN_SEQUENCE_MOVES || runSnap.expired, role: "signin" }),
+        this.button("Undo", () => this.undo(), { disabled: runSnap.moves.length === 0, role: "undo" }),
+        this.button("Start over", () => this.startOver(), { role: "start-over" }),
+      );
+    }
+    card.appendChild(row);
+    this.statusBlock(card);
+    container.appendChild(card);
+
+    const meter = el("section", { class: "card" });
+    meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
+    const showStudy = enrolling;
+    const evaluation = showStudy ? this.studyEval : this.runEval;
+    meter.appendChild(renderPalaceEntropy(evaluation, policy.minEffectiveBits, showStudy ? studyMoves.length : runSnap.moves.length));
+    const blind = !this.isStudyVisible();
+    meter.appendChild(renderPalaceMoveList(this.palaceId, blind ? runSnap.moves : studyMoves, this.useCadence, blind));
+    container.appendChild(meter);
+    return container;
+  }
+
+  private buildLegacySide(): HTMLElement {
+    const container = el("div");
+    const snap = this.legacy.snapshot();
+    const card = el("section", { class: "card" });
+    card.appendChild(el("h2", { class: "card-title" }, "Sign in with a v1 key"));
+    card.appendChild(el("p", { class: "card-subtitle" }, "For keys made in a shape world before palaces. Choose your world and replay your moves within 10 seconds."));
+    card.appendChild(this.accountFields(false));
+    card.appendChild(this.timerBlock());
+    card.appendChild(
+      el(
+        "div",
+        { class: "control-row" },
+        this.button("Sign in", () => void this.submitSignIn(), { primary: true, disabled: snap.moves.length < MIN_SEQUENCE_MOVES || snap.expired, role: "signin" }),
+        this.button(
+          "Undo",
+          () => {
+            const next = this.legacy.undoLast();
+            this.legacyEval = this.legacy.evaluateCurrent(this.tenantId || "acme-corp", this.username || "preview-user");
+            this.legacyEngine?.updateSequenceTrail(next.moves.map((m) => m.node));
+            this.renderSidePanel();
+          },
+          { disabled: snap.moves.length === 0, role: "undo" },
+        ),
+        this.button(
+          "Start over",
+          () => {
+            this.legacy.reset();
+            this.legacyEval = null;
+            this.statusMessage = null;
+            this.legacyEngine?.clearTrail();
+            this.renderSidePanel();
+          },
+          { role: "start-over" },
+        ),
+      ),
+    );
+    this.statusBlock(card);
+    container.appendChild(card);
+    const meter = el("section", { class: "card" });
+    meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
+    meter.appendChild(renderEntropyPanel(this.legacyEval, this.policy().minEffectiveBits, snap.moves.length));
+    meter.appendChild(renderMoveList(this.legacySceneId, snap.moves, this.useCadence));
+    container.appendChild(meter);
+    return container;
+  }
+
+  private showDeleteDialog(): void {
+    const dialog = el(
+      "dialog",
+      { class: "modal-dialog", "aria-labelledby": "del-title" },
+      el("h3", { id: "del-title", class: "card-title" }, "Delete your Pazzle account?"),
+      el("p", { class: "card-subtitle" }, "This signs you out everywhere and removes your stored verifier from the database."),
+    );
+    const cancelBtn = el("button", { type: "button", class: "btn" }, "Cancel");
+    const confirmBtn = el("button", { type: "button", class: "btn btn-danger" }, "Delete permanently");
+    cancelBtn.addEventListener("click", () => {
+      dialog.close();
+      dialog.remove();
+    });
+    confirmBtn.addEventListener("click", async () => {
+      dialog.close();
+      dialog.remove();
+      await this.api.deleteAccount();
+      this.account = null;
+      this.auditEvents = [];
+      this.statusMessage = { kind: "info", text: "Account deleted and all sessions signed out." };
+      this.activeTab = "enroll";
+      this.render();
+    });
+    dialog.appendChild(el("div", { class: "modal-actions" }, cancelBtn, confirmBtn));
+    this.root.appendChild(dialog);
+    dialog.showModal();
+  }
+
+  private buildHeader(): HTMLElement {
+    const header = el("header", { class: "topbar" });
+    header.appendChild(
+      el(
+        "div",
+        { class: "brand" },
+        renderLogo(),
+        el("span", { class: "brand-title" }, "Pazzle"),
+        el("span", { class: "brand-version mono" }, `v${this.wasm.versionString()}`),
+      ),
+    );
+    const nav = el("nav", { class: "nav-tabs", role: "tablist", "aria-label": "Application views" });
+    const tabs: Array<{ id: AppTab; label: string }> = [
+      { id: "enroll", label: "Enroll" },
+      { id: "signin", label: "Sign in" },
+      { id: "lab", label: "Math & Lockout Lab" },
+      { id: "vault", label: this.account ? "Vault (signed in)" : "Vault" },
+    ];
+    for (const t of tabs) {
+      const btn = el("button", { type: "button", class: "tab-btn", role: "tab", "aria-selected": t.id === this.activeTab ? "true" : "false", "data-tab": t.id }, t.label);
+      btn.addEventListener("click", () => this.setTab(t.id));
+      nav.appendChild(btn);
+    }
+    header.appendChild(nav);
+    const actions = el("div", { class: "topbar-actions" });
+    actions.appendChild(el("a", { class: "docs-link", href: "./docs/", target: "_blank", rel: "noopener" }, "Docs and proofs"));
+    const themeBtn = el("button", { type: "button", class: "btn", "aria-label": "Switch between light and dark theme", "data-role": "theme" }, this.theme === "dark" ? "Light mode" : "Dark mode");
+    themeBtn.addEventListener("click", () => this.toggleTheme());
+    actions.appendChild(themeBtn);
+    header.appendChild(actions);
+    return header;
+  }
+
+  render(): void {
+    this.disposeEngines();
+    clearChildren(this.root);
+    const shell = el("div", { class: "app-shell" });
+    shell.appendChild(el("a", { href: "#main-content", class: "skip-link" }, "Skip to main content"));
+    shell.appendChild(this.buildHeader());
+    const main = el("main", { id: "main-content" });
+    shell.appendChild(main);
+    this.root.appendChild(shell);
+
+    if (this.activeTab === "lab") {
+      main.appendChild(
+        renderMathLab(
+          this.wasm,
+          this.policies.length > 0 ? this.policies : [FALLBACK_POLICY],
+          this.labMoves,
+          this.labCadence,
+          this.labPolicyId,
+          (nextMoves, nextCadence, nextPolicy, nextProtocol) => {
+            this.labMoves = nextMoves;
+            this.labCadence = nextCadence;
+            this.labPolicyId = nextPolicy;
+            this.labProtocol = nextProtocol;
+            this.render();
+          },
+          this.labProtocol,
+        ),
+      );
+      return;
+    }
+    if (this.activeTab === "vault") {
+      if (this.statusMessage) {
+        main.appendChild(el("div", { class: "banner", "data-kind": this.statusMessage.kind, role: "status" }, this.statusMessage.text));
+      }
+      main.appendChild(
+        renderVaultPanel(this.account, this.auditEvents, this.policies, {
+          onPolicyChange: async (profile) => {
+            const res = await this.api.updatePolicy(profile);
+            this.account = res.account;
+            const sess = await this.api.getSession();
+            this.auditEvents = sess.auditEvents;
+            this.render();
+          },
+          onLogout: async () => {
+            await this.api.logout();
+            this.account = null;
+            this.auditEvents = [];
+            this.activeTab = "signin";
+            this.statusMessage = { kind: "info", text: "Signed out. All sessions ended." };
+            this.render();
+          },
+          onDeleteRequest: () => this.showDeleteDialog(),
+        }),
+      );
+      return;
+    }
+
+    const grid = el("div", { class: "workspace-grid" });
+    const stage = el("section", { class: "card stage-card", "aria-label": "3D scene" });
+    const side = el("div", { "data-role": "side-column" });
+    grid.append(stage, side);
+    main.appendChild(grid);
+    if (this.legacyMode) {
+      this.buildLegacyStage(stage);
+    } else {
+      this.buildPalaceStage(stage);
+    }
+    this.renderSidePanel();
+    this.observeResize(stage);
+    centerSelected(this.root.querySelector<HTMLElement>(".palace-strip"));
+  }
+
+  private observeResize(stage: HTMLElement): void {
+    const canvas = stage.querySelector<HTMLCanvasElement>("canvas");
+    if (!canvas || typeof ResizeObserver !== "function") {
+      return;
+    }
+    this.resizeObserver = new ResizeObserver(() => {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      this.palaceEngine?.resize(w, h);
+      this.legacyEngine?.resize(w, h);
+    });
+    this.resizeObserver.observe(canvas);
+  }
+
+  private buildPalaceStage(stage: HTMLElement): void {
+    const palace = getPalaceById(this.palaceId);
+    const enrolling = this.activeTab === "enroll";
+    const top = el("div", { class: "stage-top" });
+    top.appendChild(renderPalaceStrip(this.palaceId, (id) => this.selectPalace(id)));
+    if (enrolling) {
+      top.appendChild(renderStepBar(this.step, this.study.snapshot().moves.length >= MIN_SEQUENCE_MOVES, this.passedPayload !== null, (s) => this.setStep(s)));
+    } else {
+      const legacyLink = el("button", { type: "button", class: "link-btn", "data-role": "legacy-toggle" }, "Sign in with a v1 key instead");
+      legacyLink.addEventListener("click", () => this.setLegacyMode(true));
+      top.appendChild(legacyLink);
+    }
+    stage.appendChild(top);
+
+    const canvas = el("canvas", {
+      class: "stage-canvas",
+      tabindex: "0",
+      role: "application",
+      "aria-label": `${palace.title}. Arrow keys move between stations, Up and Down pick a thing, Enter places it. Q and E turn the camera, W switches low and high.`,
+    });
+    const hud = el(
+      "div",
+      { class: "stage-hud" },
+      el("span", { class: "hud-badge", "data-role": "hud-hover" }, this.hoverText),
+      el("span", { class: "hud-badge", "data-role": "hud-thing" }, ""),
+      el("span", { class: "hud-badge tabular", "data-role": "hud-sector" }, ""),
+    );
+    stage.appendChild(el("div", { class: "stage-wrap" }, canvas, hud));
+
+    const blind = !this.isStudyVisible();
+    stage.appendChild(
+      renderThingTray(
+        this.palaceId,
+        this.selectedThing,
+        { onSelect: (i) => this.selectThing(i), onDragStart: (i, e) => this.startDrag(i, e) },
+        blind,
+        this.thumbs.get(this.palaceId),
+      ),
+    );
+    if (this.thumbFactory && !this.thumbs.has(this.palaceId)) {
+      const id = this.palaceId;
+      // Paint after the page has settled so the big synchronous paint never competes with first load.
+      setTimeout(() => this.paintThumbnails(id), 700);
+    }
+    stage.appendChild(actionChips(this.selectedAction, (id) => this.selectAction(id)));
+    stage.appendChild(tintChips(this.selectedTint, (id) => this.selectTint(id)));
+
+    const cam = el("div", { class: "control-row", role: "group", "aria-label": "Camera" }, el("span", { class: "control-label" }, "Camera"));
+    const chip = (label: string, key: string, fn: () => void, role?: string): HTMLButtonElement => {
+      const b = el("button", { type: "button", class: "chip-btn", "data-role": role }, el("span", undefined, label), el("kbd", { class: "chip-key" }, key));
+      b.addEventListener("click", fn);
+      cam.appendChild(b);
+      return b;
+    };
+    chip("Turn left", "Q", () => this.palaceEngine?.stepOrbitAzimuth(-1));
+    chip("Turn right", "E", () => this.palaceEngine?.stepOrbitAzimuth(1));
+    chip("Low / high", "W", () => this.palaceEngine?.toggleOrbitElevation());
+    chip("Zoom in", "+", () => this.palaceEngine?.zoomBy(0.85), "zoom-in");
+    chip("Zoom out", "-", () => this.palaceEngine?.zoomBy(1 / 0.85), "zoom-out");
+    chip("Walk the route", "R", () => this.walkRoute(), "walk-btn");
+    chip("Overview", "O", () => this.overview(), "overview-btn");
+    chip("Place here", "Enter", () => this.placeAt(this.palaceEngine!.getFocusedStation()), "place-btn");
+    stage.appendChild(cam);
+    stage.appendChild(renderStationPicker(this.palaceId, (i) => this.placeAt(i)));
+
+    canvas.addEventListener("keydown", (e) => this.onPalaceKey(e));
+
+    this.palaceEngine = new PalaceEngine({
+      canvas,
+      palaceId: this.palaceId,
+      quantizeView: (az, elv) => this.wasm.quantizeCameraSector(az, elv),
+      reducedMotion: this.reducedMotion,
+      rendererFactory: this.rendererFactory,
+      callbacks: {
+        onStationHover: (i) => {
+          this.hoverText = describeStation(this.palaceId, i);
+          this.updateHud();
+        },
+        onStationActivate: (i) => this.placeAt(i),
+        onViewChange: (view) => {
+          this.currentView = view;
+          this.updateHud();
+        },
+        onWalkStep: (step, station) => {
+          if (step === null) {
+            this.walking = false;
+            this.hoverText = describeStation(this.palaceId, null);
+          } else {
+            const moves = this.study.snapshot().moves;
+            const m = moves[step]!;
+            this.hoverText = `Move ${step + 1} of ${moves.length}: ${palace.things[m.item]!.name} at ${describeStation(this.palaceId, station)}`;
+          }
+          this.updateHud();
+        },
+      },
+    });
+    this.palaceEngine.resize(canvas.clientWidth, canvas.clientHeight);
+    this.syncPlacements();
+    this.palaceEngine.startLoop();
+  }
+
+  /** Paint tray portraits once per palace; on failure the colour swatches stay. */
+  paintThumbnails(id: number): boolean {
+    if (!this.thumbFactory || this.thumbs.has(id)) {
+      return false;
+    }
+    try {
+      this.thumbs.set(id, renderThingThumbnails(id, 96, this.thumbFactory));
+    } catch {
+      this.thumbs.set(id, []);
+      return false;
+    }
+    if (id === this.palaceId) {
+      applyThumbnails(this.root.querySelector("[data-role='tray']"), id, this.thumbs.get(id)!);
+    }
+    return true;
+  }
+
+  onPalaceKey(e: KeyboardEvent): void {
+    const eng = this.palaceEngine!;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const actionIdx = ACTION_LABELS.findIndex((a) => a.key === key);
+    const tintIdx = TINT_LABELS.findIndex((t) => t.key.toLowerCase() === key);
+    let handled = true;
+    if (key === "ArrowRight") {
+      eng.focusStation(eng.getFocusedStation() + 1);
+    } else if (key === "ArrowLeft") {
+      eng.focusStation(eng.getFocusedStation() - 1);
+    } else if (key === "ArrowDown") {
+      this.selectThing(this.selectedThing + 1);
+    } else if (key === "ArrowUp") {
+      this.selectThing(this.selectedThing - 1);
+    } else if (key === "PageDown") {
+      eng.focusStation(eng.getFocusedStation() + 6);
+    } else if (key === "PageUp") {
+      eng.focusStation(eng.getFocusedStation() - 6);
+    } else if (key === "Enter" || key === " ") {
+      this.placeAt(eng.getFocusedStation());
+    } else if (key === "Backspace") {
+      this.undo();
+    } else if (key === "q") {
+      eng.stepOrbitAzimuth(-1);
+    } else if (key === "e") {
+      eng.stepOrbitAzimuth(1);
+    } else if (key === "+" || key === "=") {
+      eng.zoomBy(0.85);
+    } else if (key === "-") {
+      eng.zoomBy(1 / 0.85);
+    } else if (key === "w") {
+      eng.toggleOrbitElevation();
+    } else if (key === "r") {
+      this.walkRoute();
+    } else if (key === "o" || key === "Escape") {
+      this.overview();
+    } else if (actionIdx >= 0) {
+      this.selectAction(actionIdx);
+    } else if (tintIdx >= 0) {
+      this.selectTint(tintIdx);
+    } else {
+      handled = false;
+    }
+    if (handled) {
+      e.preventDefault();
+    }
+  }
+
+  private buildLegacyStage(stage: HTMLElement): void {
+    const top = el("div", { class: "stage-top" });
+    const stripSlot = el("div", { "data-role": "scene-strip-slot" }, renderSceneStrip(this.legacySceneId, (id) => this.selectLegacyScene(id)));
+    const back = el("button", { type: "button", class: "link-btn", "data-role": "legacy-toggle" }, "Back to memory palaces");
+    back.addEventListener("click", () => this.setLegacyMode(false));
+    top.append(stripSlot, back);
+    stage.appendChild(top);
+
+    const canvas = el("canvas", {
+      class: "stage-canvas",
+      tabindex: "0",
+      role: "application",
+      "aria-label": `Shape world ${getSceneById(this.legacySceneId).title}. Drag to turn the camera; click shapes or use arrow keys and Enter.`,
+    });
+    stage.appendChild(
+      el(
+        "div",
+        { class: "stage-wrap" },
+        canvas,
+        el(
+          "div",
+          { class: "stage-hud" },
+          el("span", { class: "hud-badge", "data-role": "hud-hover" }, this.legacyHover),
+          el("span", { class: "hud-badge tabular", "data-role": "hud-sector" }, `View: ${SECTOR_LABELS[this.legacySector]!}`),
+        ),
+      ),
+    );
+    const verbRow = el("div", { class: "control-row", "data-role": "verbs" }, el("span", { class: "control-label" }, "Gesture"));
+    for (const v of VERB_LABELS) {
+      const c = el("button", { type: "button", class: "chip-btn", "aria-pressed": v.id === this.legacyVerb ? "true" : "false", title: v.hint, "data-id": String(v.id) }, `${v.key}: ${v.name}`);
+      c.addEventListener("click", () => {
+        this.legacyVerb = v.id;
+        setPressed(verbRow, v.id);
+      });
+      verbRow.appendChild(c);
+    }
+    const harmRow = el("div", { class: "control-row", "data-role": "harmonics" }, el("span", { class: "control-label" }, "Harmonic"));
+    for (const h of HARMONIC_LABELS) {
+      const c = el("button", { type: "button", class: "chip-btn", "aria-pressed": h.id === this.legacyHarmonic ? "true" : "false", "data-id": String(h.id) }, `${h.key}: ${h.name}`);
+      c.addEventListener("click", () => {
+        this.legacyHarmonic = h.id;
+        setPressed(harmRow, h.id);
+      });
+      harmRow.appendChild(c);
+    }
+    const camRow = el("div", { class: "control-row" }, el("span", { class: "control-label" }, "Camera"));
+    const camBtn = (label: string, fn: () => void): void => {
+      const b = el("button", { type: "button", class: "chip-btn" }, label);
+      b.addEventListener("click", fn);
+      camRow.appendChild(b);
+    };
+    camBtn("Turn left (Q)", () => this.legacyEngine?.stepOrbitAzimuth(-1));
+    camBtn("Turn right (E)", () => this.legacyEngine?.stepOrbitAzimuth(1));
+    camBtn("Low / high (W)", () => this.legacyEngine?.toggleOrbitElevation());
+    camBtn("Next shape", () => this.legacyEngine?.focusNode(this.legacyEngine.getFocusedNodeIndex() + 1));
+    camBtn("Play focused (Enter)", () => this.handleLegacyActivation(this.legacyEngine!.getFocusedNodeIndex()));
+    stage.append(verbRow, harmRow, camRow);
+
+    canvas.addEventListener("keydown", (e: KeyboardEvent) => {
+      const eng = this.legacyEngine!;
+      const k = e.key.toLowerCase();
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        eng.focusNode(eng.getFocusedNodeIndex() + 1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        eng.focusNode(eng.getFocusedNodeIndex() - 1);
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        this.handleLegacyActivation(eng.getFocusedNodeIndex());
+      } else if (k === "q") {
+        eng.stepOrbitAzimuth(-1);
+      } else if (k === "e") {
+        eng.stepOrbitAzimuth(1);
+      } else if (k === "w") {
+        eng.toggleOrbitElevation();
+      }
+    });
+
+    this.legacyEngine = new Pazzle3DEngine({
+      canvas,
+      sceneId: this.legacySceneId,
+      quantizeSector: (az, elv) => this.wasm.quantizeCameraSector(az, elv),
+      reducedMotion: this.reducedMotion,
+      rendererFactory: this.rendererFactory,
+      callbacks: {
+        onNodeHover: (spec) => {
+          this.legacyHover = spec ? `Shape ${spec.index + 1}: ${spec.name}` : "Hover or press Tab to pick a shape";
+          this.updateHud();
+        },
+        onNodeActivate: (spec, verbOverride) => this.handleLegacyActivation(spec.index, verbOverride),
+        onSectorChange: (sector) => {
+          this.legacySector = sector;
+          this.updateHud();
+        },
+      },
+    });
+    this.legacyEngine.startLoop();
   }
 }
 
-export async function autoMount(rendererFactory?: RendererFactory) {
-  const root = document.getElementById('pazzle-root');
-  if (!root) return;
-  const response = await fetch('/wasm/pazzle_core.wasm');
-  const wasm = await PazzleWasmEngine.fromBytes(await response.arrayBuffer());
-  const app = new PazzleApp({root,wasm,api:new PazzleApiClient(),rendererFactory});
+export async function mountBrowserApp(root: HTMLElement, opts: { rendererFactory?: RendererFactory } = {}): Promise<PazzleApp> {
+  const resp = await fetch(new URL("./wasm/pazzle_core.wasm", document.baseURI));
+  const bytes = await resp.arrayBuffer();
+  const wasm = await PazzleWasmEngine.fromBytes(bytes);
+  const hash = parseHash(globalThis.location.hash);
+  const api = new PazzleApiClient();
+  const app = new PazzleApp({ root, wasm, api, rendererFactory: opts.rendererFactory, hash });
+  if (hash.showcase) {
+    mountShowcase(root, hash, (az, elv) => wasm.quantizeCameraSector(az, elv), opts.rendererFactory);
+    return app;
+  }
   await app.init();
   return app;
 }
+
+export function autoMount(opts: { rendererFactory?: RendererFactory } = {}): Promise<PazzleApp> | null {
+  const appRoot = document.getElementById("pazzle-root");
+  return appRoot ? mountBrowserApp(appRoot, opts) : null;
+}
+
 void autoMount();

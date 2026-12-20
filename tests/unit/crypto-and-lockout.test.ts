@@ -12,6 +12,7 @@ import {
   timingSafeStringEqual,
   verifyCommitment,
 } from "../../server/crypto.ts";
+import { DatabaseSync } from "node:sqlite";
 import { PazzleStore } from "../../server/db.ts";
 import { applyLockoutFailure, evaluateLockoutStatus } from "../../server/lockout.ts";
 import { LOCKOUT_PROFILES } from "../../server/types.ts";
@@ -126,6 +127,7 @@ describe("PazzleStore (SQLite WAL persistence)", () => {
       username: "alice",
       displayName: "Alice",
       role: "user",
+      protocol: 1,
       sceneId: 1,
       useCadence: true,
       moveCount: 8,
@@ -187,5 +189,125 @@ describe("PazzleStore (SQLite WAL persistence)", () => {
     expect(store.countAccounts()).toBe(0);
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+});
+
+describe("PazzleStore schema migration to 2.0.0", () => {
+  // Accounts table exactly as created by 1.0.0 (no protocol column).
+  const V1_ACCOUNTS_DDL = `
+    CREATE TABLE accounts (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      scene_id INTEGER NOT NULL,
+      use_cadence INTEGER NOT NULL,
+      move_count INTEGER NOT NULL,
+      effective_bits REAL NOT NULL,
+      strength_tier TEXT NOT NULL,
+      kdf_salt_hex TEXT NOT NULL,
+      verifier_hash_hex TEXT NOT NULL,
+      metadata_enc TEXT NOT NULL,
+      lockout_profile TEXT NOT NULL DEFAULT 'enterprise',
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until_ms INTEGER NOT NULL DEFAULT 0,
+      last_failure_ms INTEGER NOT NULL DEFAULT 0,
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL,
+      UNIQUE(tenant_id, username)
+    );`;
+
+  it("adds the protocol column to a 1.0.0 database, keeps rows, and is idempotent", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pazzle-migrate-"));
+    const dbPath = path.join(tmpDir, "v1.sqlite");
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(V1_ACCOUNTS_DDL);
+    raw
+      .prepare(
+        `INSERT INTO accounts (id, tenant_id, username, display_name, role, scene_id, use_cadence, move_count,
+          effective_bits, strength_tier, kdf_salt_hex, verifier_hash_hex, metadata_enc, lockout_profile,
+          failed_attempts, locked_until_ms, last_failure_ms, created_at_ms, updated_at_ms)
+         VALUES ('old-1', 'acme', 'olduser', 'Old User', 'user', 4, 1, 9, 88.5, 'strong', 'aa', 'bb', 'x.y.z',
+          'strict', 2, 0, 500, 100, 200)`,
+      )
+      .run();
+    const before = raw.prepare("PRAGMA table_info(accounts)").all() as unknown as { name: string }[];
+    expect(before.map((c) => c.name)).not.toContain("protocol");
+    raw.close();
+
+    const store = new PazzleStore(dbPath);
+    expect(store.accountColumns()).toContain("protocol");
+    const old = store.findAccountByUsername("acme", "olduser");
+    expect(old).toMatchObject({ id: "old-1", protocol: 1, sceneId: 4, useCadence: true, moveCount: 9, failedAttempts: 2, lockoutProfile: "strict" });
+
+    // Existing accounts keep working: lockout updates and a rotation to protocol 2.
+    store.updateAccountLockout("old-1", 3, 0, 600, 700);
+    expect(store.findAccountById("old-1")?.failedAttempts).toBe(3);
+    store.updateAccountCredential({
+      id: "old-1",
+      protocol: 2,
+      sceneId: 8,
+      useCadence: false,
+      moveCount: 10,
+      effectiveBits: 120,
+      strengthTier: "maximum",
+      kdfSaltHex: "cc",
+      verifierHashHex: "dd",
+      metadataEnc: "m.n.o",
+      updatedAtMs: 800,
+    });
+    expect(store.findAccountById("old-1")).toMatchObject({ protocol: 2, sceneId: 8, useCadence: false, failedAttempts: 0 });
+    store.close();
+
+    // Opening again does not try to add the column twice.
+    const reopened = new PazzleStore(dbPath);
+    expect(reopened.accountColumns().filter((c) => c === "protocol")).toHaveLength(1);
+    expect(reopened.findAccountById("old-1")?.protocol).toBe(2);
+    reopened.close();
+
+    // A row written by a 1.0.0 server after the column exists still defaults to protocol 1.
+    const raw2 = new DatabaseSync(dbPath);
+    raw2
+      .prepare(
+        `INSERT INTO accounts (id, tenant_id, username, display_name, scene_id, use_cadence, move_count,
+          effective_bits, strength_tier, kdf_salt_hex, verifier_hash_hex, metadata_enc, created_at_ms, updated_at_ms)
+         VALUES ('old-2', 'acme', 'second', 'Second', 0, 0, 6, 70, 'good', 'ee', 'ff', 'p.q.r', 1, 1)`,
+      )
+      .run();
+    raw2.close();
+    const third = new PazzleStore(dbPath);
+    expect(third.findAccountById("old-2")?.protocol).toBe(1);
+    third.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("creates new databases with the protocol column and stores protocol 2 accounts", () => {
+    const store = new PazzleStore(":memory:");
+    expect(store.accountColumns()).toContain("protocol");
+    store.createAccount({
+      id: "v2-1",
+      tenantId: "acme",
+      username: "palace.user",
+      displayName: "Palace",
+      role: "user",
+      protocol: 2,
+      sceneId: 9,
+      useCadence: false,
+      moveCount: 8,
+      effectiveBits: 140,
+      strengthTier: "maximum",
+      kdfSaltHex: "aa",
+      verifierHashHex: "bb",
+      metadataEnc: "a.b.c",
+      lockoutProfile: "enterprise",
+      failedAttempts: 0,
+      lockedUntilMs: 0,
+      lastFailureMs: 0,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    });
+    expect(store.findAccountById("v2-1")).toMatchObject({ protocol: 2, sceneId: 9 });
+    store.close();
   });
 });

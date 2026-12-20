@@ -1,4 +1,4 @@
-import type { MoveTuple, WasmEntropyEvaluation } from "./wasm/loader.ts";
+import type { MoveTuple, PalaceMove, ProtocolVersion, WasmEntropyEvaluation } from "./wasm/loader.ts";
 
 export type LockoutProfileId = "enterprise" | "strict" | "interactive";
 
@@ -30,6 +30,8 @@ export interface PublicAccountInfo {
   usernameMasked: string;
   displayName: string;
   role: "user" | "admin";
+  /** 1 = shape worlds (scenes 0..5), 2 = memory palaces (scenes 0..9). */
+  protocol: ProtocolVersion;
   sceneId: number;
   useCadence: boolean;
   moveCount: number;
@@ -53,13 +55,27 @@ export interface AuditEventInfo {
   createdAtMs: number;
 }
 
+/** Legacy v1 journey through a shape world (protocol 1, scenes 0..5). */
 export interface SequencePayload {
+  protocol?: 1;
   sceneId: number;
   useCadence: boolean;
   durationMs: number;
   moves: MoveTuple[];
 }
 
+/** Memory-palace journey (protocol 2, scenes 0..9). */
+export interface PalaceSequencePayload {
+  protocol: 2;
+  sceneId: number;
+  useCadence: boolean;
+  durationMs: number;
+  moves: PalaceMove[];
+}
+
+export type AnySequencePayload = SequencePayload | PalaceSequencePayload;
+export type { ProtocolVersion };
+
 export type PublicEntropySummary = Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
 
-export type AppTab = "enroll" | "signin" | "practice" | "lab" | "vault";
+export type AppTab = "enroll" | "signin" | "lab" | "vault";

@@ -1,5 +1,12 @@
 import crypto from "node:crypto";
-import type { PazzleWasmEngine, WasmEntropyEvaluation } from "../src/wasm/loader.ts";
+import {
+  LEGACY_SCENE_COUNT,
+  PALACE_COUNT,
+  type PazzleWasmEngine,
+  type ProtocolVersion,
+  type WasmEntropyEvaluation,
+  type WasmEvalResult,
+} from "../src/wasm/loader.ts";
 import {
   decryptMetadata,
   encryptMetadata,
@@ -96,18 +103,35 @@ export function validateProfileId(raw: unknown): LockoutProfileId {
   throw new ServiceError(400, "INVALID_POLICY", "Unsupported lockout policy profile.");
 }
 
+function isIntInRange(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+/** Reads `protocol` from a request; missing means 1 so older clients keep working. */
+export function validateProtocol(raw: unknown): ProtocolVersion {
+  if (raw === undefined || raw === null) {
+    return 1;
+  }
+  if (raw === 1 || raw === 2) {
+    return raw;
+  }
+  throw new ServiceError(400, "INVALID_PROTOCOL", "Protocol must be 1 or 2.");
+}
+
 export function validateSequencePayload(raw: unknown): SequenceSubmission {
   if (!raw || typeof raw !== "object") {
     throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence payload must be an object.");
   }
   const obj = raw as Record<string, unknown>;
+  const protocol = validateProtocol(obj.protocol);
   const sceneId = obj.sceneId;
   const useCadence = obj.useCadence;
   const durationMs = obj.durationMs;
   const moves = obj.moves;
+  const maxScene = protocol === 2 ? PALACE_COUNT - 1 : LEGACY_SCENE_COUNT - 1;
 
-  if (typeof sceneId !== "number" || !Number.isInteger(sceneId) || sceneId < 0 || sceneId > 5) {
-    throw new ServiceError(400, "INVALID_SCENE", "Scene selection must be between 0 and 5.");
+  if (!isIntInRange(sceneId, maxScene)) {
+    throw new ServiceError(400, "INVALID_SCENE", `Scene selection must be between 0 and ${maxScene}.`);
   }
   if (typeof useCadence !== "boolean") {
     throw new ServiceError(400, "INVALID_CADENCE_FLAG", "Cadence toggle must be boolean.");
@@ -128,49 +152,56 @@ export function validateSequencePayload(raw: unknown): SequenceSubmission {
     throw new ServiceError(400, "INVALID_MOVE_COUNT", "Sequence must contain between 6 and 16 moves.");
   }
 
-  const normalizedMoves = moves.map((item, idx) => {
+  const records = moves.map((item, idx) => {
     if (!item || typeof item !== "object") {
       throw new ServiceError(400, "INVALID_MOVE", `Move ${idx + 1} is malformed.`);
     }
-    const m = item as Record<string, unknown>;
-    const node = m.node;
-    const verb = m.verb;
-    const sector = m.sector;
-    const harmonic = m.harmonic;
+    return item as Record<string, unknown>;
+  });
+  const outOfRange = (idx: number): ServiceError =>
+    new ServiceError(400, "INVALID_MOVE_BOUNDS", `Move ${idx + 1} has out-of-range fields.`);
+  const base = { sceneId, useCadence, durationMs: Math.round(durationMs) };
+
+  if (protocol === 2) {
+    const palaceMoves = records.map((m, idx) => {
+      const { locus, item, action, view, tint } = m;
+      const cadence = m.cadence ?? 0;
+      if (
+        !isIntInRange(locus, 23) ||
+        !isIntInRange(item, 23) ||
+        !isIntInRange(action, 5) ||
+        !isIntInRange(view, 7) ||
+        !isIntInRange(tint, 3) ||
+        !isIntInRange(cadence, 2)
+      ) {
+        throw outOfRange(idx);
+      }
+      return { locus, item, action, view, tint, cadence };
+    });
+    return { protocol: 2, ...base, moves: palaceMoves };
+  }
+
+  const legacyMoves = records.map((m, idx) => {
+    const { node, verb, sector, harmonic } = m;
     const cadence = m.cadence ?? 0;
     if (
-      typeof node !== "number" ||
-      !Number.isInteger(node) ||
-      node < 0 ||
-      node > 23 ||
-      typeof verb !== "number" ||
-      !Number.isInteger(verb) ||
-      verb < 0 ||
-      verb > 5 ||
-      typeof sector !== "number" ||
-      !Number.isInteger(sector) ||
-      sector < 0 ||
-      sector > 7 ||
-      typeof harmonic !== "number" ||
-      !Number.isInteger(harmonic) ||
-      harmonic < 0 ||
-      harmonic > 3 ||
-      typeof cadence !== "number" ||
-      !Number.isInteger(cadence) ||
-      cadence < 0 ||
-      cadence > 2
+      !isIntInRange(node, 23) ||
+      !isIntInRange(verb, 5) ||
+      !isIntInRange(sector, 7) ||
+      !isIntInRange(harmonic, 3) ||
+      !isIntInRange(cadence, 2)
     ) {
-      throw new ServiceError(400, "INVALID_MOVE_BOUNDS", `Move ${idx + 1} has out-of-range fields.`);
+      throw outOfRange(idx);
     }
     return { node, verb, sector, harmonic, cadence };
   });
+  return { protocol: 1, ...base, moves: legacyMoves };
+}
 
-  return {
-    sceneId,
-    useCadence,
-    durationMs: Math.round(durationMs),
-    moves: normalizedMoves,
-  };
+function varietyHint(protocol: ProtocolVersion): string {
+  return protocol === 2
+    ? "Visit stations off the numbered walk, use different things, and vary actions, views, or tints."
+    : "Vary nodes, gestures, camera angles, or harmonics.";
 }
 
 export function maskUsername(username: string): string {
@@ -193,6 +224,11 @@ export class PazzleAuthService {
     this.now = options.now ?? (() => Date.now());
   }
 
+  /** Canonicalize, commit and score a sequence of either protocol through the WASM core. */
+  private evaluate(sequence: SequenceSubmission, tenantId: string, username: string): WasmEvalResult {
+    return this.wasm.evaluateSequence({ ...sequence, tenantId, username });
+  }
+
   analyze(params: {
     tenantId: string;
     username: string;
@@ -205,14 +241,7 @@ export class PazzleAuthService {
     maxAttempts100y: number;
   } {
     const profile = LOCKOUT_PROFILES[params.profileId];
-    const evalRes = this.wasm.evaluateSequence({
-      sceneId: params.sequence.sceneId,
-      useCadence: params.sequence.useCadence,
-      durationMs: params.sequence.durationMs,
-      tenantId: params.tenantId,
-      username: params.username,
-      moves: params.sequence.moves,
-    });
+    const evalRes = this.evaluate(params.sequence, params.tenantId, params.username);
     if (!evalRes.ok) {
       throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed validation.");
     }
@@ -248,14 +277,7 @@ export class PazzleAuthService {
       throw new ServiceError(409, "ACCOUNT_EXISTS", "An account with this username already exists.");
     }
 
-    const evalRes = this.wasm.evaluateSequence({
-      sceneId: params.sequence.sceneId,
-      useCadence: params.sequence.useCadence,
-      durationMs: params.sequence.durationMs,
-      tenantId,
-      username,
-      moves: params.sequence.moves,
-    });
+    const evalRes = this.evaluate(params.sequence, tenantId, username);
     if (!evalRes.ok) {
       throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed canonical validation.");
     }
@@ -263,7 +285,7 @@ export class PazzleAuthService {
       throw new ServiceError(
         422,
         "WEAK_SEQUENCE",
-        `Sequence effective entropy (${evalRes.effectiveMinBits.toFixed(1)} bits) is below the ${profile.label} minimum of ${profile.minEffectiveBits} bits. Vary nodes, gestures, camera angles, or harmonics.`,
+        `Sequence effective entropy (${evalRes.effectiveMinBits.toFixed(1)} bits) is below the ${profile.label} minimum of ${profile.minEffectiveBits} bits. ${varietyHint(params.sequence.protocol)}`,
         {
           effectiveMinBits: evalRes.effectiveMinBits,
           minRequiredBits: profile.minEffectiveBits,
@@ -287,6 +309,7 @@ export class PazzleAuthService {
         uniqueVerbs: evalRes.uniqueVerbs,
         uniqueSectors: evalRes.uniqueSectors,
         uniqueHarmonics: evalRes.uniqueHarmonics,
+        uniqueItems: evalRes.uniqueItems,
       },
       this.secrets.encryptionKey,
     );
@@ -297,6 +320,7 @@ export class PazzleAuthService {
       username,
       displayName,
       role: "user",
+      protocol: params.sequence.protocol,
       sceneId: params.sequence.sceneId,
       useCadence: params.sequence.useCadence,
       moveCount: evalRes.moveCount,
@@ -320,6 +344,7 @@ export class PazzleAuthService {
       username,
       eventType: "ENROLL",
       detail: {
+        protocol: record.protocol,
         moveCount: record.moveCount,
         effectiveBits: Number(record.effectiveBits.toFixed(2)),
         profile: record.lockoutProfile,
@@ -448,14 +473,7 @@ export class PazzleAuthService {
     }
 
     const account = this.store.findAccountByUsername(tenantId, username);
-    const evalRes = this.wasm.evaluateSequence({
-      sceneId: params.sequence.sceneId,
-      useCadence: params.sequence.useCadence,
-      durationMs: params.sequence.durationMs,
-      tenantId,
-      username,
-      moves: params.sequence.moves,
-    });
+    const evalRes = this.evaluate(params.sequence, tenantId, username);
     if (!evalRes.ok) {
       throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed validation.");
     }
@@ -543,7 +561,7 @@ export class PazzleAuthService {
       const code = updated.isLocked ? "ACCOUNT_LOCKED" : "AUTH_FAILED";
       const message = updated.isLocked
         ? `Sequence did not match. Exponential backoff locked sign-in for ${Math.ceil(updated.remainingMs / 1000)}s.`
-        : "Sequence did not match. Check your scene, node order, gestures, and camera angles.";
+        : "Sequence did not match. Check the place, the order of your steps, and each gesture and view.";
       throw new ServiceError(status, code, message, {
         failedAttempts: updated.state.failedAttempts,
         remainingMs: updated.remainingMs,
@@ -608,14 +626,7 @@ export class PazzleAuthService {
     if (!account) {
       throw new ServiceError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
     }
-    const curEval = this.wasm.evaluateSequence({
-      sceneId: params.currentSequence.sceneId,
-      useCadence: params.currentSequence.useCadence,
-      durationMs: params.currentSequence.durationMs,
-      tenantId: account.tenantId,
-      username: account.username,
-      moves: params.currentSequence.moves,
-    });
+    const curEval = this.evaluate(params.currentSequence, account.tenantId, account.username);
     if (
       !curEval.ok ||
       !verifyCommitment(
@@ -629,14 +640,7 @@ export class PazzleAuthService {
       throw new ServiceError(401, "CURRENT_SEQUENCE_INVALID", "Current sequence did not match.");
     }
 
-    const newEval = this.wasm.evaluateSequence({
-      sceneId: params.newSequence.sceneId,
-      useCadence: params.newSequence.useCadence,
-      durationMs: params.newSequence.durationMs,
-      tenantId: account.tenantId,
-      username: account.username,
-      moves: params.newSequence.moves,
-    });
+    const newEval = this.evaluate(params.newSequence, account.tenantId, account.username);
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
     if (!newEval.ok || newEval.effectiveMinBits < policy.minEffectiveBits) {
       throw new ServiceError(
@@ -661,12 +665,14 @@ export class PazzleAuthService {
         uniqueVerbs: newEval.uniqueVerbs,
         uniqueSectors: newEval.uniqueSectors,
         uniqueHarmonics: newEval.uniqueHarmonics,
+        uniqueItems: newEval.uniqueItems,
       },
       this.secrets.encryptionKey,
     );
 
     this.store.updateAccountCredential({
       id: account.id,
+      protocol: params.newSequence.protocol,
       sceneId: params.newSequence.sceneId,
       useCadence: params.newSequence.useCadence,
       moveCount: newEval.moveCount,
@@ -682,7 +688,11 @@ export class PazzleAuthService {
       tenantId: account.tenantId,
       username: account.username,
       eventType: "ROTATE_SEQUENCE",
-      detail: { moveCount: newEval.moveCount, effectiveBits: Number(newEval.effectiveMinBits.toFixed(2)) },
+      detail: {
+        protocol: params.newSequence.protocol,
+        moveCount: newEval.moveCount,
+        effectiveBits: Number(newEval.effectiveMinBits.toFixed(2)),
+      },
       createdAtMs: nowMs,
     });
 
@@ -772,6 +782,7 @@ export class PazzleAuthService {
       usernameMasked: maskUsername(account.username),
       displayName: account.displayName,
       role: account.role,
+      protocol: account.protocol,
       sceneId: account.sceneId,
       useCadence: account.useCadence,
       moveCount: account.moveCount,

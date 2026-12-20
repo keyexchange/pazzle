@@ -1,4 +1,4 @@
-import type { MoveTuple, WasmLockoutPolicy } from "../src/wasm/loader.ts";
+import type { MoveTuple, PalaceMove, ProtocolVersion, WasmLockoutPolicy } from "../src/wasm/loader.ts";
 
 export type LockoutProfileId = "enterprise" | "strict" | "interactive";
 
@@ -15,6 +15,8 @@ export interface AccountRecord {
   username: string;
   displayName: string;
   role: "user" | "admin";
+  /** Wire protocol of the enrolled sequence: 1 = shape worlds, 2 = memory palaces. */
+  protocol: ProtocolVersion;
   sceneId: number;
   useCadence: boolean;
   moveCount: number;
@@ -62,12 +64,25 @@ export interface AuditEventRecord {
   createdAtMs: number;
 }
 
-export interface SequenceSubmission {
+/** Validated protocol 1 submission (shape worlds, scenes 0..5). */
+export interface LegacySequenceSubmission {
+  protocol: 1;
   sceneId: number;
   useCadence: boolean;
   durationMs: number;
   moves: MoveTuple[];
 }
+
+/** Validated protocol 2 submission (memory palaces, scenes 0..9). */
+export interface PalaceSequenceSubmission {
+  protocol: 2;
+  sceneId: number;
+  useCadence: boolean;
+  durationMs: number;
+  moves: PalaceMove[];
+}
+
+export type SequenceSubmission = LegacySequenceSubmission | PalaceSequenceSubmission;
 
 export const LOCKOUT_PROFILES: Record<LockoutProfileId, LockoutProfile> = {
   enterprise: {

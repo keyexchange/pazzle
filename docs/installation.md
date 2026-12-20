@@ -1,38 +1,66 @@
-# Local installation · v1.1.0
+# Installation guide (`v2.0.0`)
 
-**PROTOTYPE only · Author: Prof Ash**
+**Author:** Prof Ash (`ash@keyexchange.org`)
 
-Use Node.js 24.7 or later with `node:sqlite` and `crypto.argon2Sync`, npm, and a browser with WebAssembly. Earlier 24.x versions lack the server’s [Argon2 API](https://nodejs.org/api/crypto.html#cryptoargon2syncalgorithm-parameters). WebGL2 is for the 3D figures. The app offers named portraits if the renderer cannot start.
+## Requirements
 
-## Start the app
+- **Node.js** `>= 24.7.0` (tested on `v26.8.2`). Pazzle uses the built-in `node:sqlite` and `crypto.argon2Sync`, and Node runs the TypeScript server and tools directly.
+- **npm** `>= 10`.
+- **Podman**, only if you change `crates/pazzle-core`. A built `public/wasm/pazzle_core.wasm` is committed. On machines that allow native builds, Rust `>= 1.85` with the `wasm32-unknown-unknown` target also works.
 
-Run from the project root with the bundled `public/wasm/pazzle_core.wasm`:
-
-```sh
-npm ci
-npm run build
-npm run server
-```
-
-Open [Pazzle](http://127.0.0.1:8787/) and choose **Practice**. The [interactive guide](http://127.0.0.1:8787/docs/) uses the same server. Stop it with Ctrl+C. If the port is busy, use `PORT=8788 npm run server` and change the port in both links.
-
-The server binds to `127.0.0.1`. It reads the app from `dist/` and the guide from `docs/site/`. Rebuild after client or WebAssembly changes. Vite preview alone does not start the verifier.
-
-## Rebuild WebAssembly when needed
-
-With Podman running, use the repository image to test Rust and refresh the browser and server module:
+## Local setup
 
 ```sh
-make rust-image
-make test-rust
-make build-wasm
-npm run build
+npm ci            # install dependencies from the lockfile
+npm run build     # type-check and build the web app into dist/
+npm run server    # start the verifier and web server on 127.0.0.1:8787
 ```
 
-Restart the server after replacing the module.
+Open `http://127.0.0.1:8787/` for the app and `http://127.0.0.1:8787/docs/` for the interactive guide.
 
-## Test data
+## Rebuilding the Rust/WASM core
 
-`PAZZLE_DATA_DIR` selects a directory for SQLite and local key files. It defaults to `.pazzle-data` under the project root. Keep it outside the web roots and out of source control. Use a separate directory for each test installation. **Do not run `make clean` to fix a stale build:** it also removes the default account data and keys.
+On systems that block freshly compiled native binaries (such as macOS with Santa lockdown), build and test the core inside Podman. `public/wasm/pazzle_core.wasm` is rebuilt with `make build-wasm`:
 
-The verifier accepts `PAZZLE_PEPPER_KEY` and `PAZZLE_ENC_KEY` as alternatives to local key files. Do not post their values in logs or issues. `PAZZLE_SECURE_COOKIES=1` requests secure cookies; it does not enable TLS. This setup is for local tests, not a public deployment.
+```sh
+make rust-image   # build the Rust + wasm32 container image once
+make test-rust    # run the Rust tests in the Linux VM
+make build-wasm   # compile the release WASM to public/wasm/pazzle_core.wasm
+```
+
+Then refresh the documented numbers:
+
+```sh
+make math-tables-write
+```
+
+Check the binary you are serving with `curl -s http://127.0.0.1:8787/api/health`: `wasmCoreVersion` should be `2.0.0` and `protocols` should be `[1, 2]`.
+
+## Upgrading from 1.0.0 or 1.1.0
+
+No manual step is needed. On start, the server adds the `protocol` column to the `accounts` table if it is missing (default `1`), so existing accounts keep signing in with their shape-world sequences. The migration is idempotent and safe to run more than once. Back up `PAZZLE_DATA_DIR` first anyway.
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8787` | Local TCP port on `127.0.0.1` |
+| `PAZZLE_DATA_DIR` | `.pazzle-data` | Directory for `pazzle.sqlite` and mode-`0600` key files |
+| `PAZZLE_PEPPER_KEY` | auto-generated `0600` file | 64-char hex (256-bit) HMAC-SHA256 pepper key; use a KMS in production |
+| `PAZZLE_ENC_KEY` | auto-generated `0600` file | 64-char hex (256-bit) AES-256-GCM metadata key |
+| `PAZZLE_BASE_PATH` | empty (serve at `/`) | One lowercase path segment (letters, digits, `-`, `_`; leading and trailing slashes are ignored) to serve the app, API and docs under, for example `pazzle`. See below |
+| `PAZZLE_SECURE_COOKIES` | `0` | Set to `1` behind TLS for `Secure` cookies: `__Host-` prefix with `Path=/` at the root, or `__Secure-` prefix with `Path=/<base>/` under a base path |
+
+## Serving under a base path
+
+Set `PAZZLE_BASE_PATH` to mount everything under one path segment, for example behind a reverse proxy that forwards `/pazzle/`:
+
+```sh
+PAZZLE_BASE_PATH=pazzle npm run server
+```
+
+- The app is at `http://127.0.0.1:8787/pazzle/`, the API at `/pazzle/api/...` and the guide at `/pazzle/docs/`.
+- The bare prefix (`/pazzle`) redirects with `308` to `/pazzle/`, and `/pazzle/docs` redirects with `308` to `/pazzle/docs/`, so relative links resolve. Without a base path, `/docs` redirects to `/docs/` the same way.
+- Nothing outside the prefix is served; other paths return `404`.
+- The value must be a single lowercase segment of letters, digits, `-` or `_` (up to 63 characters, starting with a letter or digit). The server refuses to start with anything else.
+- Cookies are scoped to the prefix (`Path=/pazzle/`). With `PAZZLE_SECURE_COOKIES=1` they use the `__Secure-` prefix, because `__Host-` cookies must use `Path=/`. At the root they use `__Host-` with `Path=/`.

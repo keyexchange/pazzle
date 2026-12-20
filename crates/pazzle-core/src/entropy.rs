@@ -2,8 +2,9 @@
 //! and online/offline attack probability proofs.
 
 use crate::canonical::{
-    MoveTuple, CADENCE_BUCKETS, CAMERA_SECTORS, HARMONIC_TIERS, NODES_PER_SCENE, SCENE_COUNT,
-    VERB_COUNT,
+    MoveTuple, PalaceMove, ACTION_COUNT, CADENCE_BUCKETS, CAMERA_SECTORS, HARMONIC_TIERS,
+    ITEMS_PER_PALACE, LOCI_PER_PALACE, LOCI_PER_ZONE, NODES_PER_SCENE, PALACE_COUNT, SCENE_COUNT,
+    TINT_COUNT, VERB_COUNT, VIEW_COUNT,
 };
 use crate::lockout::{max_attempts_in_seconds, LockoutPolicy};
 
@@ -29,6 +30,10 @@ pub struct EntropyReport {
     pub unique_verbs: usize,
     pub unique_sectors: usize,
     pub unique_harmonics: usize,
+    /// Unique things placed (protocol 2 only; 0 for protocol 1).
+    pub unique_items: usize,
+    /// Wire protocol the report was computed for (1 or 2).
+    pub protocol: u8,
     pub online_breach_prob_100y: f64,
     pub offline_crack_years_log10: f64,
     pub strength_tier: &'static str,
@@ -100,6 +105,8 @@ pub fn analyze_sequence(
             unique_verbs: 0,
             unique_sectors: 0,
             unique_harmonics: 0,
+            unique_items: 0,
+            protocol: 1,
             online_breach_prob_100y: 1.0,
             offline_crack_years_log10: -10.0,
             strength_tier: "empty",
@@ -230,6 +237,46 @@ pub fn analyze_sequence(
     }
 
     let comb_bits = combinatorial_entropy_bits(k, use_cadence);
+    finish_report(
+        k,
+        spm,
+        comb_bits,
+        eff_bits,
+        Uniques {
+            nodes: unique_nodes,
+            verbs: unique_verbs,
+            sectors: unique_sectors,
+            harmonics: unique_harmonics,
+            items: 0,
+        },
+        1,
+        policy,
+        offline_hashes_per_sec,
+    )
+}
+
+/// Distinct values seen per field, reported back to the caller.
+pub(crate) struct Uniques {
+    pub(crate) nodes: usize,
+    pub(crate) verbs: usize,
+    pub(crate) sectors: usize,
+    pub(crate) harmonics: usize,
+    pub(crate) items: usize,
+}
+
+/// Shared tail for both protocols: ceiling clamp, space sizes, attack estimates, tier.
+/// The arithmetic is identical to the 1.0.0 code so protocol 1 numbers do not move.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_report(
+    k: usize,
+    spm: u32,
+    comb_bits: f64,
+    eff_bits: f64,
+    uniques: Uniques,
+    protocol: u8,
+    policy: &LockoutPolicy,
+    offline_hashes_per_sec: f64,
+) -> EntropyReport {
     // Effective min-entropy can never exceed combinatorial ceiling.
     let eff_bits = eff_bits.min(comb_bits);
 
@@ -272,12 +319,216 @@ pub fn analyze_sequence(
         equiv_alnum62_len: eff_bits / LOG2_62,
         equiv_lower36_len: eff_bits / LOG2_36,
         equiv_pin10_len: eff_bits / LOG2_10,
-        unique_nodes,
-        unique_verbs,
-        unique_sectors,
-        unique_harmonics,
+        unique_nodes: uniques.nodes,
+        unique_verbs: uniques.verbs,
+        unique_sectors: uniques.sectors,
+        unique_harmonics: uniques.harmonics,
+        unique_items: uniques.items,
+        protocol,
         online_breach_prob_100y: online_prob,
         offline_crack_years_log10: offline_years_log10,
         strength_tier,
     }
+}
+
+/// Exact number of discrete states per protocol 2 move (without rhythm):
+/// 24 stations x 24 things x 6 actions x 8 views x 4 tints = 110,592.
+pub fn palace_states_per_move() -> u32 {
+    (LOCI_PER_PALACE as u32)
+        * (ITEMS_PER_PALACE as u32)
+        * (ACTION_COUNT as u32)
+        * (VIEW_COUNT as u32)
+        * (TINT_COUNT as u32)
+}
+
+/// Exact combinatorial bits for a protocol 2 journey of `move_count` moves.
+pub fn palace_combinatorial_entropy_bits(move_count: usize, use_cadence: bool) -> f64 {
+    if move_count == 0 {
+        return 0.0;
+    }
+    let scene_bits = (PALACE_COUNT as f64).log2();
+    let per_move_bits = (palace_states_per_move() as f64).log2();
+    let cadence_bits = if use_cadence && move_count > 1 {
+        ((move_count - 1) as f64) * (CADENCE_BUCKETS as f64).log2()
+    } else {
+        0.0
+    };
+    scene_bits + (move_count as f64) * per_move_bits + cadence_bits
+}
+
+/// Station discount factor for a step from `prev` to `cur` (ADR-0004):
+/// same station 0.35, next or previous station on the numbered walk 0.55,
+/// same zone 0.85, otherwise 1.0.
+pub fn palace_locus_factor(prev: u8, cur: u8) -> f64 {
+    if cur == prev {
+        0.35
+    } else if cur.abs_diff(prev) == 1 {
+        0.55
+    } else if cur / LOCI_PER_ZONE == prev / LOCI_PER_ZONE {
+        0.85
+    } else {
+        1.0
+    }
+}
+
+/// Thing discount factor (ADR-0004): same thing as the previous move 0.35,
+/// a thing already used earlier in the journey 0.6, otherwise 1.0.
+pub fn palace_item_factor(earlier: &[PalaceMove], cur: u8) -> f64 {
+    match earlier.last() {
+        Some(prev) if prev.item == cur => 0.35,
+        _ if earlier.iter().any(|m| m.item == cur) => 0.6,
+        _ => 1.0,
+    }
+}
+
+/// Bias-adjusted entropy report for a protocol 2 memory-palace journey.
+/// Same shape as protocol 1 with station and thing discounts that model human route choice.
+pub fn analyze_palace_sequence(
+    moves: &[PalaceMove],
+    use_cadence: bool,
+    policy: &LockoutPolicy,
+    offline_hashes_per_sec: f64,
+) -> EntropyReport {
+    let k = moves.len();
+    let spm = palace_states_per_move();
+    if k == 0 {
+        let mut empty = analyze_sequence(&[], use_cadence, policy, offline_hashes_per_sec);
+        empty.states_per_move = spm;
+        empty.protocol = 2;
+        return empty;
+    }
+
+    let mut locus_counts = [0u32; LOCI_PER_PALACE as usize];
+    let mut item_counts = [0u32; ITEMS_PER_PALACE as usize];
+    let mut action_counts = [0u32; ACTION_COUNT as usize];
+    let mut view_counts = [0u32; VIEW_COUNT as usize];
+    let mut tint_counts = [0u32; TINT_COUNT as usize];
+    let mut cadence_counts = [0u32; CADENCE_BUCKETS as usize];
+
+    for (idx, m) in moves.iter().enumerate() {
+        if let Some(c) = locus_counts.get_mut(m.locus as usize) {
+            *c += 1;
+        }
+        if let Some(c) = item_counts.get_mut(m.item as usize) {
+            *c += 1;
+        }
+        if let Some(c) = action_counts.get_mut(m.action as usize) {
+            *c += 1;
+        }
+        if let Some(c) = view_counts.get_mut(m.view as usize) {
+            *c += 1;
+        }
+        if let Some(c) = tint_counts.get_mut(m.tint as usize) {
+            *c += 1;
+        }
+        if use_cadence && idx > 0 {
+            if let Some(c) = cadence_counts.get_mut(m.cadence as usize) {
+                *c += 1;
+            }
+        }
+    }
+
+    let unique_loci = locus_counts.iter().filter(|&&c| c > 0).count();
+    let unique_items = item_counts.iter().filter(|&&c| c > 0).count();
+    let unique_actions = action_counts.iter().filter(|&&c| c > 0).count();
+    let unique_views = view_counts.iter().filter(|&&c| c > 0).count();
+    let unique_tints = tint_counts.iter().filter(|&&c| c > 0).count();
+
+    let scene_bits = (PALACE_COUNT as f64).log2();
+    let locus_full = (LOCI_PER_PALACE as f64).log2();
+    let item_full = (ITEMS_PER_PALACE as f64).log2();
+    let action_full = (ACTION_COUNT as f64).log2();
+    let view_full = (VIEW_COUNT as f64).log2();
+    let tint_full = (TINT_COUNT as f64).log2();
+    let cadence_full = (CADENCE_BUCKETS as f64).log2();
+
+    let action_diversity = (empirical_shannon_bits(&action_counts, k) / action_full).clamp(0.0, 1.0);
+    let tint_diversity = (empirical_shannon_bits(&tint_counts, k) / tint_full).clamp(0.0, 1.0);
+    let cadence_diversity = if use_cadence && k > 1 {
+        (empirical_shannon_bits(&cadence_counts, k - 1) / cadence_full).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let mut eff_bits = scene_bits;
+    for idx in 0..k {
+        let cur = moves[idx];
+        if idx == 0 {
+            eff_bits += locus_full;
+            eff_bits += item_full;
+            eff_bits += if unique_actions > 1 {
+                action_full * (0.45 + 0.55 * action_diversity)
+            } else {
+                action_full * 0.25
+            };
+            eff_bits += view_full;
+            eff_bits += if unique_tints > 1 {
+                tint_full * (0.40 + 0.60 * tint_diversity)
+            } else {
+                0.0
+            };
+            continue;
+        }
+        let prev = moves[idx - 1];
+        // An exact repeat of the previous move adds only a little ordering signal.
+        if cur.locus == prev.locus
+            && cur.item == prev.item
+            && cur.action == prev.action
+            && cur.view == prev.view
+            && cur.tint == prev.tint
+        {
+            eff_bits += 0.5;
+            continue;
+        }
+
+        eff_bits += locus_full * palace_locus_factor(prev.locus, cur.locus);
+        eff_bits += item_full * palace_item_factor(&moves[..idx], cur.item);
+
+        // Action: as protocol 1 verb.
+        eff_bits += if unique_actions == 1 {
+            0.0
+        } else if cur.action == prev.action {
+            action_full * 0.35 * action_diversity
+        } else {
+            action_full * (0.50 + 0.50 * action_diversity)
+        };
+
+        // View: as protocol 1 camera sector.
+        eff_bits += if unique_views == 1 || cur.view == prev.view {
+            0.0
+        } else {
+            view_full * 0.85
+        };
+
+        // Tint: as protocol 1 harmonic.
+        eff_bits += if unique_tints == 1 {
+            0.0
+        } else if cur.tint == prev.tint {
+            tint_full * 0.30 * tint_diversity
+        } else {
+            tint_full * (0.50 + 0.50 * tint_diversity)
+        };
+
+        if use_cadence {
+            eff_bits += cadence_full * (0.35 + 0.65 * cadence_diversity);
+        }
+    }
+
+    let comb_bits = palace_combinatorial_entropy_bits(k, use_cadence);
+    finish_report(
+        k,
+        spm,
+        comb_bits,
+        eff_bits,
+        Uniques {
+            nodes: unique_loci,
+            verbs: unique_actions,
+            sectors: unique_views,
+            harmonics: unique_tints,
+            items: unique_items,
+        },
+        2,
+        policy,
+        offline_hashes_per_sec,
+    )
 }

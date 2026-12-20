@@ -11,6 +11,7 @@ import {
   normalizeTenant,
   normalizeUsername,
   validateProfileId,
+  validateProtocol,
   validateSequencePayload,
 } from "../../server/authService.ts";
 import { randomHex } from "../../server/crypto.ts";
@@ -266,8 +267,8 @@ describe("Security & regression controls", () => {
     expect(() =>
       auth.rotateSequence({
         session: fakeSession,
-        currentSequence: { sceneId: 0, useCadence: false, durationMs: 4000, moves },
-        newSequence: { sceneId: 1, useCadence: false, durationMs: 4000, moves },
+        currentSequence: { protocol: 1 as const, sceneId: 0, useCadence: false, durationMs: 4000, moves },
+        newSequence: { protocol: 1 as const, sceneId: 1, useCadence: false, durationMs: 4000, moves },
       }),
     ).toThrow("Account no longer exists");
     expect(() => auth.updatePolicy(fakeSession, "strict")).toThrow("Account no longer exists");
@@ -282,13 +283,18 @@ describe("Security & regression controls", () => {
         argon2: FAST_ARGON2,
       },
     });
-    const invalidSeq = { sceneId: 9, useCadence: false, durationMs: 4000, moves };
+    const invalidSeq = { protocol: 1 as const, sceneId: 9, useCadence: false, durationMs: 4000, moves };
     expect(() =>
       defaultClockAuth.analyze({ tenantId: "acme", username: "alice", sequence: invalidSeq, profileId: "enterprise" }),
     ).toThrow("validation");
     expect(() =>
       defaultClockAuth.enroll({ tenantId: "acme", username: "alice-bad", sequence: invalidSeq, profileId: "enterprise" }),
     ).toThrow("canonical validation");
+    // The default clock is the real wall clock.
+    const wallBefore = Date.now();
+    const defaultChallenge = defaultClockAuth.issueChallenge({ tenantId: "acme", username: "clock-check" });
+    expect(defaultChallenge.expiresAtMs).toBeGreaterThanOrEqual(wallBefore + 60_000);
+    expect(defaultChallenge.expiresAtMs).toBeLessThanOrEqual(Date.now() + 60_000);
 
     // Enroll a valid account, trigger failure, issue challenge before quiet window, advance past quiet window, verify auto-reset inside verify()
     const validMoves = Array.from({ length: 8 }, (_, i) => ({
@@ -301,7 +307,7 @@ describe("Security & regression controls", () => {
     const enr = auth.enroll({
       tenantId: "acme",
       username: "reset-verify",
-      sequence: { sceneId: 1, useCadence: false, durationMs: 5000, moves: validMoves },
+      sequence: { protocol: 1 as const, sceneId: 1, useCadence: false, durationMs: 5000, moves: validMoves },
       profileId: "interactive",
     });
     const ch1 = auth.issueChallenge({ tenantId: "acme", username: "reset-verify" });
@@ -319,7 +325,7 @@ describe("Security & regression controls", () => {
         tenantId: "acme",
         username: "reset-verify",
         challengeNonce: ch2.challengeNonce,
-        sequence: { sceneId: 0, useCadence: false, durationMs: 5000, moves: validMoves },
+        sequence: { protocol: 1 as const, sceneId: 0, useCadence: false, durationMs: 5000, moves: validMoves },
       }),
     ).toThrow("Sequence did not match");
     const ch3 = auth.issueChallenge({ tenantId: "acme", username: "reset-verify" });
@@ -328,7 +334,7 @@ describe("Security & regression controls", () => {
       tenantId: "acme",
       username: "reset-verify",
       challengeNonce: ch3.challengeNonce,
-      sequence: { sceneId: 1, useCadence: false, durationMs: 5000, moves: validMoves },
+      sequence: { protocol: 1 as const, sceneId: 1, useCadence: false, durationMs: 5000, moves: validMoves },
     });
     expect(verifiedAfterReset.account.lockout.failedAttempts).toBe(0);
 
@@ -420,5 +426,53 @@ describe("Security & regression controls", () => {
       [JSON.stringify({ username: "defuser", challengeNonce: 123, sequence: { sceneId: 0, useCadence: false, durationMs: 4000, moves: validMoves } })],
     );
     expect(rVerDefault.status).toBe(400);
+  });
+});
+
+describe("Sequence validation for both protocols", () => {
+  const legacyMove = { node: 3, verb: 2, sector: 5, harmonic: 1, cadence: 2 };
+  const palaceMove = { locus: 3, item: 7, action: 2, view: 5, tint: 1, cadence: 2 };
+  const base = { sceneId: 0, useCadence: true, durationMs: 4_000.4 };
+
+  it("reads protocol with missing meaning 1", () => {
+    expect(validateProtocol(undefined)).toBe(1);
+    expect(validateProtocol(null)).toBe(1);
+    expect(validateProtocol(1)).toBe(1);
+    expect(validateProtocol(2)).toBe(2);
+    for (const bad of [0, 3, "1", "2", 1.5, true, {}]) {
+      expect(() => validateProtocol(bad)).toThrow("Protocol must be 1 or 2.");
+    }
+  });
+
+  it("normalizes a protocol 1 sequence and fills protocol", () => {
+    const out = validateSequencePayload({ ...base, moves: Array(6).fill(legacyMove) });
+    expect(out.protocol).toBe(1);
+    expect(out.durationMs).toBe(4_000);
+    expect(out.moves[0]).toEqual(legacyMove);
+    const noCadence = validateSequencePayload({ ...base, protocol: 1, moves: Array(6).fill({ node: 1, verb: 1, sector: 1, harmonic: 1 }) });
+    expect(noCadence.moves[5]).toEqual({ node: 1, verb: 1, sector: 1, harmonic: 1, cadence: 0 });
+    expect(() => validateSequencePayload({ ...base, sceneId: 6, moves: Array(6).fill(legacyMove) })).toThrow("between 0 and 5");
+    expect(() => validateSequencePayload({ ...base, sceneId: 1.5, moves: Array(6).fill(legacyMove) })).toThrow("between 0 and 5");
+    for (const [field, value] of [["node", 24], ["verb", 6], ["sector", 8], ["harmonic", 4], ["cadence", 3], ["node", -1], ["verb", 1.5], ["sector", "2"]] as const) {
+      const moves = Array.from({ length: 6 }, (_, i) => (i === 2 ? { ...legacyMove, [field]: value } : legacyMove));
+      expect(() => validateSequencePayload({ ...base, moves })).toThrow("Move 3 has out-of-range fields.");
+    }
+  });
+
+  it("normalizes a protocol 2 journey and checks every field", () => {
+    const out = validateSequencePayload({ ...base, protocol: 2, sceneId: 9, moves: Array(16).fill(palaceMove) });
+    expect(out.protocol).toBe(2);
+    expect(out.sceneId).toBe(9);
+    expect(out.moves).toHaveLength(16);
+    expect(out.moves[0]).toEqual(palaceMove);
+    const noCadence = validateSequencePayload({ ...base, protocol: 2, moves: Array(6).fill({ locus: 0, item: 0, action: 0, view: 0, tint: 0 }) });
+    expect(noCadence.moves[0]).toEqual({ locus: 0, item: 0, action: 0, view: 0, tint: 0, cadence: 0 });
+    expect(() => validateSequencePayload({ ...base, protocol: 2, sceneId: 10, moves: Array(6).fill(palaceMove) })).toThrow("between 0 and 9");
+    expect(() => validateSequencePayload({ ...base, protocol: 2, moves: [palaceMove, null, palaceMove, palaceMove, palaceMove, palaceMove] })).toThrow("Move 2 is malformed.");
+    for (const [field, value] of [["locus", 24], ["item", 24], ["action", 6], ["view", 8], ["tint", 4], ["cadence", 3], ["item", -1], ["locus", 2.5], ["tint", "1"]] as const) {
+      const moves = Array.from({ length: 6 }, (_, i) => (i === 4 ? { ...palaceMove, [field]: value } : palaceMove));
+      expect(() => validateSequencePayload({ ...base, protocol: 2, moves })).toThrow("Move 5 has out-of-range fields.");
+    }
+    expect(() => validateSequencePayload({ ...base, protocol: 4, moves: Array(6).fill(palaceMove) })).toThrow("Protocol must be 1 or 2.");
   });
 });

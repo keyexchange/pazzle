@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { PazzleWasmEngine } from "../src/wasm/loader.ts";
-import { createRequestHandler } from "./app.ts";
+import { createRequestHandler, normalizeBasePath } from "./app.ts";
 import { PazzleAuthService } from "./authService.ts";
 import { DEFAULT_ARGON2_PARAMS, resolveKeyMaterial } from "./crypto.ts";
 import { PazzleStore } from "./db.ts";
@@ -37,6 +37,7 @@ async function start(): Promise<void> {
     staticDir: fs.existsSync(distDir) ? distDir : undefined,
     docsDir: fs.existsSync(docsDir) ? docsDir : undefined,
     secureCookies: process.env.PAZZLE_SECURE_COOKIES === "1",
+    basePath: normalizeBasePath(process.env.PAZZLE_BASE_PATH),
   });
 
   const host = "127.0.0.1";
@@ -46,7 +47,8 @@ async function start(): Promise<void> {
   });
 
   server.listen(port, host, () => {
-    console.log(`Pazzle server v1.1.0 listening on http://${host}:${port} (WASM ${wasm.versionString()})`);
+    const mount = normalizeBasePath(process.env.PAZZLE_BASE_PATH);
+    console.log(`Pazzle server v2.0.0 listening on http://${host}:${port}${mount}/ (WASM ${wasm.versionString()})`);
   });
 
   const shutdown = (): void => {

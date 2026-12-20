@@ -1,22 +1,27 @@
-# Contributing to Pazzle (`v1.1.0`)
+# Contributing to Pazzle (`v2.0.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
-Thank you for contributing to Pazzle. Keep changes focused, well-tested, and free of private environment details.
+Thank you for contributing. Keep changes focused, tested and free of private environment details.
 
 ## Workflow
 
-1. Use Jujutsu (`jj`) on the `main` branch to manage commits cleanly.
-2. Bump versions in lockstep across `VERSION`, `package.json`, `Cargo.toml`, `README.md`, `CHANGELOG.md`, and `docs/site/index.html` following SemVer 2.0.0 (`MAJOR.MINOR.PATCH`).
-3. Keep `crates/pazzle-core` free of `build.rs` scripts and `unsafe` blocks so cross-platform WASM compilation stays deterministic.
-4. Keep frontend TypeScript free of frameworks, inline scripts, unsafe DOM sinks (`innerHTML`), and native blocking dialogs (`alert`, `confirm`, `prompt`).
-5. Maintain `100.0%` line, statement, function, and branch coverage in Vitest plus passing Rust tests in `crates/pazzle-core`.
+1. Use Jujutsu (`jj`) on the `main` bookmark.
+2. Bump versions in lockstep following SemVer 2.0.0: `VERSION`, `package.json` and the root of `package-lock.json`, `Cargo.toml` and `Cargo.lock`, the `Makefile` image tag, the server `version` literal, `pazzle_version_packed` in the Rust core, tests, `README.md`, `CHANGELOG.md` and the `docs/site/` badge.
+3. Keep `crates/pazzle-core` free of `build.rs` scripts, `unsafe` blocks and external crates so WASM builds stay deterministic. Build and test it only through `make rust-image`, `make test-rust` and `make build-wasm` (Podman).
+4. Never change the meaning of protocol 1 bytes. `tests/regression/v1-compat.test.ts` must keep passing against `tests/fixtures/pazzle_core_v1.0.0.wasm`.
+5. Never reorder palaces, stations or things in a released version; the order is part of the protocol 2 wire format.
+6. Keep the frontend free of frameworks, inline scripts, unsafe DOM sinks (`innerHTML`) and blocking dialogs (`alert`, `confirm`, `prompt`).
+7. Keep 100% line, statement, function and branch coverage in Vitest, and passing Rust tests.
+8. After rebuilding the WASM, run `make math-tables-write` so the math doc matches the binary. Do not edit the generated tables by hand.
+9. Write user-facing text in plain English: sentence case, no hype words, no emojis.
 
-## Verification Commands
+## Verification commands
 
-```bash
+```sh
 npm run typecheck
 npm run test:coverage
 make test-rust
 make build
+make math-tables > /dev/null
 ```

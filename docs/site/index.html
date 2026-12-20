@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,330 +7,667 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     />
-    <title>Pazzle v1.1.0 — Memory palace guide</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="author" content="Prof Ash (ash@keyexchange.org)" />
+    <meta
+      name="description"
+      content="Pazzle 2.0.0 documentation: sign in with a short memorized 3D journey instead of a typed password. How it works, the math, lockout and the API."
+    />
+    <title>Pazzle 2.0.0 documentation</title>
     <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
   </head>
   <body>
-    <a class="skip-link" href="#tldr">Skip to content</a>
+    <a class="skip-link" href="#main">Skip to content</a>
+
     <header class="doc-header">
       <div class="doc-header-inner">
-        <div class="brand-group">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Pazzle v1.1.0</span>
-          <span class="version-badge">Prototype</span>
-        </div>
+        <a class="brand-group" href="#tldr" aria-label="Pazzle documentation, back to top">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect class="brand-mark-bg" x="1" y="1" width="30" height="30" rx="8" />
+            <circle class="brand-mark-loop" cx="16" cy="16" r="9" />
+            <circle class="brand-mark-dot" cx="16" cy="7" r="2.6" />
+            <circle class="brand-mark-dot" cx="25" cy="16" r="2.6" />
+            <circle class="brand-mark-dot is-warm" cx="16" cy="25" r="2.6" />
+            <circle class="brand-mark-dot" cx="7" cy="16" r="2.6" />
+          </svg>
+          <span class="brand-name">Pazzle</span>
+          <span class="version-badge" data-bind="version" title="Current release">—</span>
+        </a>
+
         <div class="search-wrap" role="search">
-          <label class="sr-only" for="doc-search">Search documentation</label>
-          <input
-            id="doc-search"
-            type="search"
-            placeholder="Search figures or controls (/)"
-            autocomplete="off"
-          />
+          <label class="sr-only" for="doc-search">Search the documentation</label>
+          <input id="doc-search" type="search" placeholder="Search (press /)" autocomplete="off" spellcheck="false" />
           <span id="search-count" class="search-count" aria-live="polite"></span>
           <button id="search-clear" type="button" class="btn-subtle" hidden>Clear</button>
         </div>
+
         <div class="header-actions">
           <button id="expand-all" type="button" class="btn-subtle" data-action="expand-all">Expand all</button>
           <button id="collapse-all" type="button" class="btn-subtle" data-action="collapse-all">Collapse all</button>
-          <button id="theme-toggle" type="button" class="btn-primary" aria-label="Switch color theme">Dark mode</button>
+          <button id="theme-toggle" type="button" class="btn-primary" aria-pressed="false">Dark theme</button>
         </div>
       </div>
+      <nav class="doc-nav" aria-label="Sections">
+        <ul>
+          <li><a href="#tldr">Overview</a></li>
+          <li><a href="#how-it-works">How it works</a></li>
+          <li><a href="#research">Research</a></li>
+          <li><a href="#math">The math</a></li>
+          <li><a href="#lockout">Lockout</a></li>
+          <li><a href="#security">Security model</a></li>
+          <li><a href="#drill-down">Reference</a></li>
+        </ul>
+      </nav>
     </header>
 
-    <main class="doc-main">
-      <section id="tldr" class="tldr-card" data-searchable="true">
-        <h1>TL;DR: Walk your memory palace</h1>
-        <p class="lead">Try <strong>Practice</strong> first. Choose a world, make up a story and retrace it from memory. Practice checks your route in this browser without saving a key or using a sign-in attempt.</p>
-        <div class="kpi-row">
-          <div class="kpi-card"><strong class="kpi-value">Explore</strong><span class="kpi-note">Four rooms with six fixed places each</span></div>
-          <div class="kpi-card"><strong class="kpi-value">Choose</strong><span class="kpi-note">Choose a figure once per move.</span></div>
-          <div class="kpi-card"><strong class="kpi-value">Study</strong><span class="kpi-note">Review your story without a timer.</span></div>
-          <div class="kpi-card"><strong class="kpi-value">Recall</strong><span class="kpi-note">Repeat your story against the clock.</span></div>
+    <main id="main" class="doc-main" tabindex="-1">
+      <section id="tldr" class="tldr-card" aria-labelledby="tldr-title">
+        <p class="eyebrow"><span class="status-pill">Prototype</span> Runs locally on your machine</p>
+        <h1 id="tldr-title">Sign in with a short memorized journey instead of a typed password</h1>
+        <p class="lead">
+          Pazzle is a local prototype. Instead of typing a password, you pick a place and perform a short sequence
+          of 6 to 16 moves in a 3D scene, then repeat it within 10 seconds to sign in. A palace move needs two pointing
+          steps, so by an estimate (not a measurement) a practiced 6-move journey takes about 5 to 10 seconds and longer
+          journeys may not fit without practice. The browser and the server use
+          the same Rust core compiled to WebAssembly to turn the moves into bytes, score their strength and run the
+          lockout schedule. The server stores only an Argon2id verifier. It has not had an outside security review.
+        </p>
+
+        <div class="protocol-row">
+          <article class="protocol-card">
+            <h2 class="protocol-title"><span class="dot dot-v1" aria-hidden="true"></span>Protocol 1: shape worlds</h2>
+            <p>
+              The 1.0.0 format. Pick one of 6 worlds, then touch landmarks with a gesture, a camera view and a
+              harmonic. Existing keys keep working byte for byte.
+            </p>
+          </article>
+          <article class="protocol-card">
+            <h2 class="protocol-title"><span class="dot dot-v2" aria-hidden="true"></span>Protocol 2: memory palaces</h2>
+            <p>
+              New in 2.0.0. Pick one of 10 familiar places, then leave a thing at a station on a numbered walk and
+              make it do something. It follows the journey method that memory champions use.
+            </p>
+          </article>
         </div>
-        <p>Study a route of 6–16 moves, then replay it within 10 seconds from the first move to the last. You can revisit figures.</p>
-        <p>Use disposable test accounts only. Someone watching can see your choices. This prototype has no measured benefit for recall or sign-in speed.</p>
-        <nav aria-label="Guide"><a href="#play">Controls</a> · <a href="#places">Former landmarks</a> · <a href="#drill-down">Technical details</a></nav>
+
+        <ul class="kpi-row" aria-label="Headline numbers">
+          <li class="kpi-card">
+            <span class="card-label">States per move</span>
+            <strong class="kpi-value tabular"><span class="txt-v1" data-bind="states-v1">—</span> vs <span class="txt-v2" data-bind="states-v2">—</span></strong>
+            <span class="card-note">Protocol 1 vs protocol 2</span>
+          </li>
+          <li class="kpi-card">
+            <span class="card-label">Ceiling for 8 moves</span>
+            <strong class="kpi-value tabular"><span class="txt-v1" data-bind="ceiling-v1-k8">—</span> vs <span class="txt-v2" data-bind="ceiling-v2-k8">—</span> bits</strong>
+            <span class="card-note">Uniform random choices, no rhythm</span>
+          </li>
+          <li class="kpi-card">
+            <span class="card-label">Mean effective bits, 8 moves</span>
+            <strong class="kpi-value tabular"><span class="txt-v1" data-bind="mc-v1-k8">—</span> vs <span class="txt-v2" data-bind="mc-v2-k8">—</span></strong>
+            <span class="card-note">10,000 random journeys each, after bias discounts</span>
+          </li>
+          <li class="kpi-card">
+            <span class="card-label">Online guesses in 100 years</span>
+            <strong class="kpi-value tabular" data-bind="online-100y">—</strong>
+            <span class="card-note">Most an attacker gets under the Enterprise Standard lockout</span>
+          </li>
+        </ul>
+        <noscript><p class="card-note">These figures are filled in by the page script from the generated math tables. Without scripts, see the mathematical proof in the repository.</p></noscript>
+
+        <div class="quickstart">
+          <h2 class="quickstart-title">Quickstart</h2>
+          <pre class="code-block" aria-label="Quickstart commands"><code>npm ci
+npm run build
+npm run server
+# then open http://127.0.0.1:8787/</code></pre>
+          <p class="note">
+            The compiled core ships in <code>public/wasm/pazzle_core.wasm</code>. To rebuild it, run
+            <code>make rust-image</code> once and then <code>make build-wasm</code>; both run in Podman.
+          </p>
+        </div>
       </section>
-      <p id="search-empty" class="empty-state" role="status" hidden>No matching sections. Try a figure or room name.</p>
-      <section id="play" class="guide-section" aria-label="How to play">
-        <details class="doc-panel" open data-searchable="true">
-          <summary>Build a story in familiar places</summary>
+
+      <p id="search-empty" class="empty-state" role="status" hidden>
+        No matching sections. Clear the search box to see everything again.
+      </p>
+      <noscript>
+        <p class="empty-state">Charts, tables, search and the theme switch need JavaScript. The text below still reads fine without it.</p>
+      </noscript>
+
+      <section id="how-it-works" class="doc-section" aria-labelledby="how-title">
+        <h2 id="how-title" class="section-title">How it works</h2>
+
+        <details class="doc-panel" open>
+          <summary>Protocol 2: memory-palace journeys</summary>
           <div class="panel-body">
-            <p>Picture Pip the Fox picking up the Star Lantern in the Courtyard and carrying it into the Library to find the Mint Dragon. Invent a different story for your own route. Tie each action to a place, then visit the places in order in your imagination.</p>
-            <p>This is the <a href="https://doi.org/10.1177/1747021821993457" rel="noreferrer">method of loci</a>. Twomey and Kroneisen reviewed the technique in 2021. Their research did not test Pazzle.</p>
-            <p>Use the room buttons or A, S, D and F. Each room has a back row of three figures and a front row of three. Switching rooms keeps your moves. Switching worlds or tabs clears them.</p>
-            <div id="room-chart-slot" class="viz-box"></div>
+            <p>
+              You choose one of ten familiar places: Family Home, Kitchen, Classroom, Office, Market Street, Park
+              Garden, Train Station, Harbor Beach, Museum Hall and Forest Campsite. Each place has 24 stations on one
+              numbered walk that goes clockwise, grouped in 4 zones of 6 (in the Family Home: hall, living room,
+              stairs and landing, bedroom). Stations sit at floor, table, shelf and overhead heights so each one is
+              easy to tell apart. Each place also has 24 things that belong there.
+            </p>
+            <p>
+              The palace you picked is part of the secret. The sign-in screen never shows which one you enrolled
+              with.
+            </p>
+            <figure class="viz-box">
+              <div id="palace-diagram-slot" class="viz-slot"></div>
+              <figcaption id="palace-diagram-caption">
+                Schematic of one palace: 24 stations, numbered 0 to 23 clockwise, in 4 zones of 6. The line shows a
+                made-up 8-move journey that jumps between zones. It is an illustration, not a real key.
+              </figcaption>
+              <button id="palace-replay" type="button" class="btn-subtle btn-small">Replay the drawing</button>
+            </figure>
           </div>
         </details>
-        <details class="doc-panel" open data-searchable="true">
-          <summary>Choose a move</summary>
+
+        <details class="doc-panel" open>
+          <summary>One move in a palace</summary>
           <div class="panel-body">
-            <p>Set a gesture, harmonic and view. They stay selected until you change them. Only choosing a figure records a move. If 3D is unavailable, use the named figure buttons.</p>
+            <p>A move leaves one thing at one station and makes it do something.</p>
             <div class="table-scroll">
-              <table><thead><tr><th>Control</th><th>Keys</th><th>Choices in order</th></tr></thead><tbody>
-                <tr><td>Room</td><td>A S D F</td><td>Courtyard, Library, Workshop, Tower</td></tr>
-                <tr><td>Gesture</td><td>1 2 3 4 5 6</td><td>Tap, Double, Hold, Spin right, Spin left, Chord</td></tr>
-                <tr><td>Harmonic</td><td>Z X C V</td><td>Pure, Echo, Prism, Nova</td></tr>
-                <tr><td>View</td><td>Q E W</td><td>Turn left, turn right, change height</td></tr>
-                <tr><td>Figure</td><td>Arrows, Enter</td><td>Move focus, then choose once</td></tr>
-              </tbody></table>
+              <table>
+                <caption class="sr-only">Fields of one protocol 2 move</caption>
+                <thead>
+                  <tr><th scope="col">Part</th><th scope="col">Choices</th><th scope="col">What it is</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Station</td><td class="tabular">24</td><td>Where on the walk you leave the thing</td></tr>
+                  <tr><td>Thing</td><td class="tabular">24</td><td>A character or object from that place</td></tr>
+                  <tr><td>Action</td><td class="tabular">6</td><td>Stand, Spin, Hop, Topple, Grow, Float</td></tr>
+                  <tr><td>View</td><td class="tabular">8</td><td>Where the camera is when you place it: 4 compass quadrants times 2 heights</td></tr>
+                  <tr><td>Tint</td><td class="tabular">4</td><td>Glow colour: Gold, Rose, Sea, Leaf</td></tr>
+                  <tr><td>Rhythm (optional)</td><td class="tabular">3</td><td>The pause since the previous move: brisk, steady or measured</td></tr>
+                </tbody>
+              </table>
             </div>
-            <p>Click or tap a figure once, even for Double. For a single move you can also press and hold, right-click to spin right, Alt-click to spin left or Shift-click for Chord.</p>
+            <p>
+              That gives 24 × 24 × 6 × 8 × 4 = 110,592 states per move (16.75 bits), or three times as many per step
+              when rhythm is on. Your journey may visit stations in any order. The numbers help you plan a route, but
+              steps that simply follow the numbered walk earn less credit, because an attacker would try those first.
+            </p>
           </div>
         </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>Study, recall and match the rhythm</summary>
+
+        <details class="doc-panel">
+          <summary>Protocol 1: shape worlds</summary>
           <div class="panel-body">
-            <ol>
-              <li>In <strong>Practice</strong> or <strong>Create key</strong>, choose 6–16 moves at your own pace. Use <strong>Review route</strong>, <strong>Undo last move</strong> or <strong>Start over</strong> as needed.</li>
-              <li>Select <strong>Test my memory</strong>. You return to the Courtyard with Tap, Pure and North · Low. You can set up your first choice before starting the timer.</li>
-              <li>Play the same figures, gestures, harmonics and views in the same order within ten seconds of the first move. Select <strong>Check my route</strong>. Submitting afterward is fine if the moves fit the window.</li>
-              <li>A mismatch restarts recall. <strong>Review original story</strong> clears this attempt and shows the route. Close it to retry or select <strong>Start a new story</strong>.</li>
+            <p>
+              The 1.0.0 format stays as it was. You pick one of 6 worlds and touch its 24 landmarks. Each move has a
+              landmark (24), a gesture (6), a camera view (8) and a harmonic (4): 4,608 states per move (12.17 bits),
+              with the same optional rhythm. Accounts enrolled with protocol 1 keep signing in with protocol 1.
+            </p>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Study, practice, enroll, sign in</summary>
+          <div class="panel-body">
+            <ol class="steps">
+              <li><strong>Study.</strong> Build your journey and walk it as often as you like. There is no timer.</li>
+              <li><strong>Practice blind.</strong> Repeat it from memory with the timer running, without seeing the answer.</li>
+              <li><strong>Enroll.</strong> When the journey is strong enough for your lockout policy, the server stores a verifier for it.</li>
+              <li><strong>Sign in.</strong> Pick the same place and perform the same journey within 10 seconds.</li>
             </ol>
-            <p>Review pairs neighboring figures in a short scene to help you picture a connection. Use the numbered lines for the exact moves. An unpaired final figure still counts.</p>
-            <p>With <strong>Match the rhythm</strong>, repeat each pause after the first move: brisk (under 0.6 seconds), steady (0.6 to under 1.4 seconds) or measured (1.4 seconds or more). Exact milliseconds do not need to match. Try without rhythm first.</p>
-          </div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>Save a key or sign in</summary>
-          <div class="panel-body">
-            <p>After a match in <strong>Create key</strong>, enter your test organization ID and username, choose a retry policy and select <strong>Save key</strong>. If saving is unavailable, try a longer or more varied route. The score is a policy check, not a security guarantee.</p>
-            <p><strong>Sign in</strong> skips study. Choose the same world and rhythm setting, play the timed route, then enter your account details. If sign-in pauses, follow the countdown. In <strong>Vault</strong> you can change policy, sign out or permanently delete the account.</p>
           </div>
         </details>
       </section>
-      <section id="places" class="guide-section" aria-label="Original landmark lookup">
-        <h2>Find an original landmark</h2>
-        <p>Search for your former landmark or open your world below. Each room lists the back row left to right, then the front row left to right. You can also use <strong>How to play</strong> in Pazzle. The old Double-Tap gesture is now Double. Orbit-CW is Spin right and Orbit-CCW is Spin left.</p>
-        <details class="doc-panel" data-searchable="true">
-          <summary>0 · Celestial Orrery</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Solstice Core</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Equinox Ring</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Meridian Star</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Zenith Spire</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Nadir Pearl</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Ecliptic Gate</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>Luna Prime</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>Crescent Arc</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>Umbra Stone</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>Corona Bell</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Tidal Glass</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Perigee Node</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Brass Sextant</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Copper Dial</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Gilded Astrolabe</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Chrono Gear</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Vernier Arm</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Compass Rose</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>Vega Beacon</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>Lyra Shard</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>Orion Prism</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>Draco Lantern</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Cygnus Lens</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Polaris Crown</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>1 · Kyoto Lantern Courtyard</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Pond Lotus</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Koi Ripple</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Moss Bridge</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Reed Lantern</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Moon Mirror</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Jade Step</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>East Torii</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>South Torii</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>West Torii</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>North Torii</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Cedar Bell</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Incense Bowl</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Amber Paper</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Saffron Glow</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Vermilion Lamp</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Ivory Shade</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Dusk Candle</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Hearth Wick</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>Sakura Crown</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>Blossom Drift</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>Pine Bough</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>Maple Leaf</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Bamboo Flute</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Wind Chime</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>2 · Clockwork Prism Vault</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Quartz Anchor</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Facet One</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Obsidian Key</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Basalt Pillar</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Slate Tumbler</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Granite Seal</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>Gyro North</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>Gyro East</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>Gyro South</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>Gyro West</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Balance Wheel</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Escapement Pin</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Azure Relay</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Cobalt Beam</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Indigo Lens</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Cyan Mirror</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Sapphire Gate</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Teal Coupler</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>Crown Jewel</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>Vault Apex</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>Amber Fuse</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>Copper Coil</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Brass Lock</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Cipher Core</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>3 · Bioluminescent Reef Trench</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Pearl Shell</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Trench Stone</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Kelp Anchor</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Sponge Spire</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Sand Dollar</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Conch Horn</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>Coral Fan</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>Anemone Crown</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>Sea Whip</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>Staghorn Tip</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Brain Reef</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Crimson Polyp</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Moon Jelly</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Lantern Bell</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Drift Ribbon</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Plankton Orb</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Nautilus Coil</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Tide Glass</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>Sunbeam Crest</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>Surface Bubble</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>Azure Current</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>Atoll Arch</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Lagoon Star</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Pelagic Beacon</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>4 · Northern Lights Ridge</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Hearth Brazier</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Ember Cairn</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Timber Torch</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Copper Kettle</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Summit Lantern</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Lodge Lamp</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>Glacier Tooth</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>Frost Pillar</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>Icicle Arch</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>Crystal Drift</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Rime Spire</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Snow Cornice</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Aurora Green</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Aurora Teal</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Aurora Violet</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Polar Arc</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Solar Curtain</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Zenith Ribbon</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>North Cairn</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>East Ridge</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>South Pass</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>West Summit</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Tundra Rune</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Fjord Mirror</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>5 · Botanical Glasshouse</summary>
-          <div class="panel-body"><div class="table-scroll"><table>
-            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
-              <tr><td>Fern Pedestal</td><td>Courtyard</td><td>Pip the Fox</td></tr>
-              <tr><td>Marble Basin</td><td>Courtyard</td><td>Star Lantern</td></tr>
-              <tr><td>Moss Terrarium</td><td>Courtyard</td><td>Bramble Bear</td></tr>
-              <tr><td>Herb Urn</td><td>Courtyard</td><td>Royal Crown</td></tr>
-              <tr><td>Slate Planter</td><td>Courtyard</td><td>Luna Owl</td></tr>
-              <tr><td>Clover Ring</td><td>Courtyard</td><td>Ruby Potion</td></tr>
-              <tr><td>Gold Orchid</td><td>Library</td><td>Mint Dragon</td></tr>
-              <tr><td>Amber Lily</td><td>Library</td><td>Dawn Sword</td></tr>
-              <tr><td>Velvet Iris</td><td>Library</td><td>Prince Frog</td></tr>
-              <tr><td>Dewdrop Bud</td><td>Library</td><td>Fairy Mushroom</td></tr>
-              <tr><td>Sun Petal</td><td>Library</td><td>Plum Bat</td></tr>
-              <tr><td>Nectar Cup</td><td>Library</td><td>Treasure Chest</td></tr>
-              <tr><td>Iron Rib East</td><td>Workshop</td><td>Clover Bunny</td></tr>
-              <tr><td>Iron Rib West</td><td>Workshop</td><td>Sand Clock</td></tr>
-              <tr><td>Glass Louver</td><td>Workshop</td><td>Velvet Cat</td></tr>
-              <tr><td>Brass Finial</td><td>Workshop</td><td>Golden Harp</td></tr>
-              <tr><td>Crystal Chime</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
-              <tr><td>Dew Prism</td><td>Workshop</td><td>Wish Key</td></tr>
-              <tr><td>Canopy Crown</td><td>Tower</td><td>Blue Whale</td></tr>
-              <tr><td>Pollen Lantern</td><td>Tower</td><td>Rose Teapot</td></tr>
-              <tr><td>Vine Trellis</td><td>Tower</td><td>Boo the Ghost</td></tr>
-              <tr><td>Seed Pod</td><td>Tower</td><td>Wizard Hat</td></tr>
-              <tr><td>Solar Dome</td><td>Tower</td><td>Honey Bee</td></tr>
-              <tr><td>Botanic Star</td><td>Tower</td><td>Spellbook</td></tr>
-            </tbody></table></div></div>
-        </details>
-      </section>
-      <section id="drill-down" class="drill-section" aria-label="Technical drill-down">
-        <h2>Technical details</h2>
-        <details class="doc-panel" data-searchable="true">
-          <summary>How account submissions travel</summary>
+
+      <section id="research" class="doc-section" aria-labelledby="research-title">
+        <h2 id="research-title" class="section-title">Why journeys are easier to remember</h2>
+
+        <details class="doc-panel" open>
+          <summary>What the research says</summary>
           <div class="panel-body">
-            <p>Prototype flow: the browser uses WebAssembly to evaluate moves. Saving or signing in sends the timed replay to a local Node.js verifier backed by SQLite. Practice compares against the study copy in memory. Startup requests policy and session data, even if you only practice.</p>
-            <div id="arch-diagram-slot" class="viz-box"></div>
+            <p>
+              The method of loci, also called the journey method or memory palace, goes back to Greek and Roman
+              orators and is still used by memory competitors: pick a place you know, leave a vivid image at each spot
+              along a route, then walk the route in your mind to read them back.
+            </p>
+            <ul class="idea-list">
+              <li>
+                <strong>It works, with a medium effect.</strong> A meta-analysis of 13 randomised trials found
+                g = 0.65 for recall (Twomey and Kroneisen, 2021). Its biggest gain is keeping items in the right
+                order (Roediger, 1980).
+              </li>
+              <li>
+                <strong>Memory champions are trained, not born different.</strong> They use a spatial strategy
+                rather than a special brain (Maguire et al., 2003). Six weeks of loci training moved ordinary
+                people's brain networks toward those of memory athletes, and the closer a trainee's pattern came to
+                theirs, the larger the memory improvement, measured up to four months later (Dresler et al., 2017).
+              </li>
+              <li>
+                <strong>Places act as cues.</strong> Working memory holds about four chunks (Cowan, 2001). Experts
+                get past that by storing material in long-term memory and keeping only cues at hand, such as the
+                next place on a known route (Ericsson and Kintsch, 1995).
+              </li>
+              <li>
+                <strong>A virtual place can be enough.</strong> For beginners, a briefly studied virtual place
+                worked as well as a familiar real one (Legge et al., 2012). Placing objects yourself in a virtual
+                world improved recall over just seeing them there (Reggente et al., 2020).
+              </li>
+              <li>
+                <strong>Test yourself, and spread practice out.</strong> Recalling from memory beats rereading for
+                long-term retention (Roediger and Karpicke, 2006), and spacing study sessions helps (Cepeda et al.,
+                2006).
+              </li>
+              <li>
+                <strong>Strange images are not a free win.</strong> Bizarre images help mainly when they are mixed
+                with ordinary ones (Geraci et al., 2013), so making every image strange does not help every image.
+              </li>
+            </ul>
           </div>
         </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>Retry policy schedules</summary>
+
+        <details class="doc-panel">
+          <summary>How Pazzle uses it</summary>
           <div class="panel-body">
-            <p>Choose a policy to compare configured delays after consecutive failed sign-ins. This reference chart uses the prototype defaults, not account history. The height scale is logarithmic. Minute and hour labels are rounded. A quiet period can reset the counter.</p>
-            <div class="policy-switcher" role="group" aria-label="Select retry policy">
-              <button type="button" class="chip-btn" data-policy="enterprise" aria-pressed="true">Enterprise Standard</button>
-              <button type="button" class="chip-btn" data-policy="strict" aria-pressed="false">High Assurance</button>
-              <button type="button" class="chip-btn" data-policy="interactive" aria-pressed="false">Interactive Demo Window</button>
+            <ul class="idea-list">
+              <li>Ten everyday places, each with things that belong there. The action, tint and view are the details you vary, instead of strange images.</li>
+              <li>You place each thing yourself, at a station you choose.</li>
+              <li>A numbered clockwise walk gives order cues. You may still visit stations in any order, and steps that follow the walk earn less credit.</li>
+              <li>Untimed study comes first, then blind timed practice before you enroll. There is no reminder schedule for spaced review.</li>
+              <li>No Pazzle user study has been run, so there is no claim that Pazzle journeys are remembered better than other secrets.</li>
+            </ul>
+            <p id="research-source" class="note">
+              Full notes with checked references:
+              <a href="../research/memory-palace.md"><code>docs/research/memory-palace.md</code></a>.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="math" class="doc-section" aria-labelledby="math-title">
+        <h2 id="math-title" class="section-title">The math</h2>
+
+        <details class="doc-panel" open>
+          <summary>Ceiling and effective strength</summary>
+          <div class="panel-body">
+            <p>
+              Pazzle reports two numbers for every journey. The <strong>ceiling</strong> counts every possible
+              journey of that length, as if each choice were made at random:
+            </p>
+            <pre class="code-block formula"><code>ceiling bits = log2(places) + k × log2(states per move) + (k − 1) × log2(3) if rhythm is on</code></pre>
+            <p>
+              The <strong>effective</strong> number is lower. It walks the journey step by step and gives less
+              credit for the shortcuts people tend to take: staying near the last spot, keeping the camera still,
+              using one action or one tint, or repeating a move. Enrollment checks the effective number against the
+              policy floor: 60 bits for Enterprise Standard, 78 bits for High Assurance, 50 bits for the
+              Interactive Demo Window.
+            </p>
+            <figure class="viz-box">
+              <div id="space-chart-slot" class="viz-slot"></div>
+              <figcaption id="space-chart-caption">
+                Ceiling bits for 6 to 16 moves. Protocol 2 adds 4.585 bits per move (the thing) plus 0.737 bits once
+                (10 places instead of 6). At 8 moves: 99.94 bits for protocol 1 and 137.36 bits for protocol 2.
+              </figcaption>
+            </figure>
+          </div>
+        </details>
+
+        <details class="doc-panel" open>
+          <summary>Discounts for walk order and repeated things</summary>
+          <div class="panel-body">
+            <p>Protocol 2 uses the same rules as protocol 1, plus two discounts that model how people pick routes:</p>
+            <div class="table-scroll">
+              <table>
+                <caption class="sr-only">Station and thing credit for each step after the first</caption>
+                <thead>
+                  <tr><th scope="col">This step</th><th scope="col">Share of the 4.585 bits</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Same station as the step before</td><td class="tabular">35%</td></tr>
+                  <tr><td>Next or previous station on the numbered walk</td><td class="tabular">55%</td></tr>
+                  <tr><td>Another station in the same zone</td><td class="tabular">85%</td></tr>
+                  <tr><td>A station in a different zone</td><td class="tabular">100%</td></tr>
+                  <tr><td>Same thing as the step before</td><td class="tabular">35%</td></tr>
+                  <tr><td>A thing already used earlier in the journey</td><td class="tabular">60%</td></tr>
+                  <tr><td>A thing not used before</td><td class="tabular">100%</td></tr>
+                </tbody>
+              </table>
             </div>
-            <div id="lockout-chart-slot" class="viz-box"></div>
-            <p id="policy-summary" aria-live="polite"></p>
+            <p>
+              An exact repeat of the previous move adds only 0.5 bit, and the total never goes above the ceiling.
+            </p>
+            <p class="callout">
+              A journey that walks stations 0 to 7 in order with a new thing each time, but keeps one action, one
+              view and one tint, averages <strong>65.88 effective bits</strong>. That passes the 60-bit Enterprise
+              floor but not the 78-bit High Assurance floor. Varying the action, view and tint on the same walk
+              raises it to 119.42 bits.
+            </p>
           </div>
         </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>Move format and storage</summary>
+
+        <details class="doc-panel" open>
+          <summary>Random and shortcut journeys compared</summary>
           <div class="panel-body">
-            <p>The WebAssembly input starts with a world ID, rhythm flag, duration, length-prefixed organization and username, and move count. Each move uses five bytes: node, gesture, view, harmonic and cadence. Room and slot derive from the original node ID. The first move has no preceding pause.</p>
-            <p>SQLite stores account verifiers and metadata, challenges, sessions and audit events. Keep the local data directory private. The ten-second window uses client-reported timing and does not independently verify human performance.</p>
+            <p>
+              Each bar is the mean effective strength of 10,000 journeys drawn by a seeded generator and scored by the
+              WebAssembly core. Uniform cohorts pick every field at random. The other cohorts copy common human
+              shortcuts.
+            </p>
+            <figure class="viz-box">
+              <div id="mc-chart-slot" class="viz-slot"></div>
+              <figcaption id="mc-chart-caption">
+                Mean effective bits per cohort, with the 50, 60 and 78-bit policy floors marked. The protocol 1
+                cohort with one cluster, a fixed view, mostly one gesture and one harmonic averages 38.68 bits and
+                fails every floor.
+              </figcaption>
+            </figure>
           </div>
         </details>
-        <details class="doc-panel" data-searchable="true">
-          <summary>Local API and design decisions</summary>
+
+        <details class="doc-panel">
+          <summary>An honest caveat</summary>
           <div class="panel-body">
-            <p>The prototype shares the Rust/WebAssembly core between the TypeScript app and the verifier. SQLite keeps local account records across restarts. The design notes in the repository cover the stack, persistence and retry policy.</p>
-            <div class="table-scroll"><table>
-              <thead><tr><th>Method</th><th>Paths under /api</th><th>Purpose</th><th>Status</th></tr></thead>
-              <tbody>
-                <tr><td>GET</td><td>/health, /csrf, /policies, /session</td><td>Read service and session information</td><td>PROTOTYPE</td></tr>
-                <tr><td>POST</td><td>/analyze, /enroll, /challenge, /verify</td><td>Evaluate a sequence, create an account or sign in</td><td>PROTOTYPE</td></tr>
-                <tr><td>POST</td><td>/account/rotate, /account/policy, /logout</td><td>Change a key or policy, or sign out</td><td>PROTOTYPE</td></tr>
-                <tr><td>DELETE</td><td>/account</td><td>Remove an account</td><td>PROTOTYPE</td></tr>
-              </tbody>
-            </table></div>
+            <p>
+              The ceiling and the random cohorts assume every choice is equally likely. People do not choose that
+              way: they pick favourite places, nearby stations and memorable things, so a journey a person chooses
+              carries less entropy than these counts suggest. The effective score removes some of that, but it is a
+              model, not a measurement of real users. Treat the numbers as an upper guide and pick journeys that jump
+              between zones and vary every field.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="lockout" class="doc-section" aria-labelledby="lockout-title">
+        <h2 id="lockout-title" class="section-title">Lockout</h2>
+
+        <details class="doc-panel" open>
+          <summary>How failed sign-ins slow an attacker down</summary>
+          <div class="panel-body">
+            <p>
+              Each policy allows a few free failures. After that, every failure adds a wait that grows by a fixed
+              factor up to a cap. If the account stays quiet for the reset period, the counter clears, so nobody can
+              lock a real user out for good.
+            </p>
+            <ul class="policy-list">
+              <li><strong>Enterprise Standard:</strong> 3 free failures, then 2 s doubling up to 24 h; clears after 24 h quiet.</li>
+              <li><strong>High Assurance:</strong> 2 free failures, then 5 s tripling up to 24 h; clears after 48 h quiet.</li>
+              <li><strong>Interactive Demo Window:</strong> 2 free failures, then 2 s doubling up to 32 s; clears after 20 s quiet.</li>
+            </ul>
+            <div class="policy-switcher" role="group" aria-label="Policy shown in the chart">
+              <button type="button" class="chip-btn" data-policy="1" aria-pressed="true">Enterprise Standard</button>
+              <button type="button" class="chip-btn" data-policy="2" aria-pressed="false">High Assurance</button>
+              <button type="button" class="chip-btn" data-policy="3" aria-pressed="false">Interactive Demo Window</button>
+            </div>
+            <figure class="viz-box">
+              <div id="lockout-chart-slot" class="viz-slot"></div>
+              <figcaption id="lockout-chart-caption" aria-live="polite"></figcaption>
+            </figure>
+            <p>
+              Even an attacker who times guesses perfectly around the waits and resets gets at most
+              <strong>533,810</strong> online guesses in 100 years under Enterprise Standard (19 a day). Against a
+              60-bit journey that is a breach chance of about 1 in 2.16 × 10<sup>12</sup>.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="security" class="doc-section" aria-labelledby="security-title">
+        <h2 id="security-title" class="section-title">Security model</h2>
+
+        <details class="doc-panel" open>
+          <summary>What is stored and how it is checked</summary>
+          <div class="panel-body">
+            <ul>
+              <li>
+                The core turns the journey into canonical bytes and hashes them with domain-separated SHA-256. The
+                server applies an HMAC-SHA256 pepper and then Argon2id with a per-account salt. Only that verifier
+                is stored; account metadata is encrypted with AES-256-GCM.
+              </li>
+              <li>
+                Protocol 1 bytes start with 0x01 and protocol 2 bytes with 0x02, so the two formats can never produce
+                the same commitment.
+              </li>
+              <li>
+                Signing in with the wrong protocol fails exactly like a wrong journey, so the server does not reveal
+                which protocol or place an account uses.
+              </li>
+              <li>
+                Each sign-in needs a single-use challenge that expires after 60 seconds. Unknown accounts still run an
+                Argon2id pass so response times do not reveal which usernames exist.
+              </li>
+              <li>
+                Sessions use HttpOnly, SameSite=Strict cookies and expire after 30 minutes. State-changing requests
+                need a CSRF token, and the API is rate limited per IP.
+              </li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Limits to keep in mind</summary>
+          <div class="panel-body">
+            <ul>
+              <li>This is a prototype for local use. It has not been audited or tested with real users.</li>
+              <li>Someone who films the screen while you sign in may be able to replay the journey.</li>
+              <li>Human-chosen journeys are weaker than the uniform numbers above; see the caveat in the math section.</li>
+              <li>
+                If the database and the pepper both leak, an attacker can guess offline. At a million Argon2id guesses
+                a second, a 60-bit journey takes about 18,267 years on average and a 78-bit journey about
+                4.79 × 10<sup>9</sup> years.
+              </li>
+            </ul>
+          </div>
+        </details>
+      </section>
+
+      <section id="drill-down" class="doc-section drill-section" aria-labelledby="drill-title">
+        <h2 id="drill-title" class="section-title">Reference</h2>
+        <p class="section-intro">Deep detail for developers and reviewers. Every number below is copied from the generator output.</p>
+
+        <details class="doc-panel">
+          <summary>HTTP API</summary>
+          <div class="panel-body">
+            <p>
+              Enroll, verify and analyze requests carry a <code>sequence</code> object; rotate carries
+              <code>currentSequence</code> and <code>newSequence</code> in the same shape. The
+              <code>protocol</code> field inside it is 1 or 2; when it is missing the server treats it as 1, so older clients
+              keep working. Any other value is rejected with <code>400 INVALID_PROTOCOL</code>.
+              <code>sceneId</code> must be 0 to 5 for protocol 1 and 0 to 9 for protocol 2.
+            </p>
+            <pre class="code-block"><code>"sequence": {
+  "protocol": 2,
+  "sceneId": 0..9,
+  "useCadence": true | false,
+  "durationMs": 0..10000,
+  "moves": [
+    { "locus": 0..23, "item": 0..23, "action": 0..5,
+      "view": 0..7, "tint": 0..3, "cadence": 0..2 }
+    // 6 to 16 moves
+  ]
+}
+
+// protocol 1 moves:
+{ "node": 0..23, "verb": 0..5, "sector": 0..7, "harmonic": 0..3, "cadence": 0..2 }</code></pre>
+
+            <h3 class="sub-title">Routes</h3>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr><th scope="col">Route</th><th scope="col">CSRF token</th><th scope="col">Needs session</th><th scope="col">Purpose</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>GET /api/health</code></td><td>No</td><td>No</td><td>Version, core version, states per move, protocols, enrolled count</td></tr>
+                  <tr><td><code>GET /api/csrf</code></td><td>No</td><td>No</td><td>Issues the CSRF cookie and token</td></tr>
+                  <tr><td><code>GET /api/policies</code></td><td>No</td><td>No</td><td>Lists lockout policies and their entropy floors</td></tr>
+                  <tr><td><code>POST /api/analyze</code></td><td>Yes</td><td>No</td><td>Scores a journey without storing it</td></tr>
+                  <tr><td><code>POST /api/enroll</code></td><td>Yes</td><td>No</td><td>Creates an account and opens a session</td></tr>
+                  <tr><td><code>POST /api/challenge</code></td><td>Yes</td><td>No</td><td>Issues a single-use 60-second challenge</td></tr>
+                  <tr><td><code>POST /api/verify</code></td><td>Yes</td><td>No</td><td>Checks a journey, applies lockout or opens a session</td></tr>
+                  <tr><td><code>GET /api/session</code></td><td>No</td><td>Yes</td><td>Returns the masked account profile and audit log</td></tr>
+                  <tr><td><code>POST /api/account/rotate</code></td><td>Yes</td><td>Yes</td><td>Replaces the journey after checking the current one</td></tr>
+                  <tr><td><code>POST /api/account/policy</code></td><td>Yes</td><td>Yes</td><td>Changes the lockout policy</td></tr>
+                  <tr><td><code>POST /api/logout</code></td><td>Yes</td><td>Yes</td><td>Ends all sessions for the account</td></tr>
+                  <tr><td><code>DELETE /api/account</code></td><td>Yes</td><td>Yes</td><td>Ends sessions and deletes the account</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="sub-title">Health response</h3>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">Field</th><th scope="col">Value in 2.0.0</th></tr></thead>
+                <tbody>
+                  <tr><td><code>status</code></td><td><code>"ok"</code></td></tr>
+                  <tr><td><code>version</code></td><td><code>"2.0.0"</code></td></tr>
+                  <tr><td><code>wasmCoreVersion</code></td><td>Version reported by the loaded core, <code>"2.0.0"</code> for this build</td></tr>
+                  <tr><td><code>statesPerMove</code></td><td class="tabular"><code>4608</code></td></tr>
+                  <tr><td><code>palaceStatesPerMove</code></td><td class="tabular"><code>110592</code></td></tr>
+                  <tr><td><code>protocols</code></td><td><code>[1, 2]</code></td></tr>
+                  <tr><td><code>accountsEnrolled</code></td><td>Number of accounts in the local database</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="sub-title">Validation errors (all 400)</h3>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th scope="col">Error</th><th scope="col">When</th></tr></thead>
+                <tbody>
+                  <tr><td><code>INVALID_PROTOCOL</code></td><td><code>protocol</code> is present and not 1 or 2</td></tr>
+                  <tr><td><code>INVALID_SCENE</code></td><td><code>sceneId</code> outside 0 to 5 (protocol 1) or 0 to 9 (protocol 2)</td></tr>
+                  <tr><td><code>INVALID_CADENCE_FLAG</code></td><td><code>useCadence</code> is not true or false</td></tr>
+                  <tr><td><code>DURATION_EXCEEDED</code></td><td><code>durationMs</code> missing, negative or above 10,000</td></tr>
+                  <tr><td><code>INVALID_MOVE_COUNT</code></td><td>Fewer than 6 or more than 16 moves</td></tr>
+                  <tr><td><code>INVALID_MOVE</code></td><td>A move is not an object</td></tr>
+                  <tr><td><code>INVALID_MOVE_BOUNDS</code></td><td>A move field is outside its range</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Canonical bytes</summary>
+          <div class="panel-body">
+            <p>
+              Both formats start with a protocol byte, so they can never collide. Cadence is written as 0 for the
+              first move and whenever rhythm is off, so timing jitter cannot cause a false rejection.
+            </p>
+            <div class="code-pair">
+              <div>
+                <h3 class="sub-title">Protocol 1</h3>
+                <pre class="code-block"><code>byte 0      protocol = 0x01
+byte 1      scene (0..5)
+byte 2      flags (bit 0 = rhythm on)
+byte 3      move count k (6..16)
+then k x 5  node, verb, sector, harmonic, cadence</code></pre>
+              </div>
+              <div>
+                <h3 class="sub-title">Protocol 2</h3>
+                <pre class="code-block"><code>byte 0      protocol = 0x02
+byte 1      scene (0..9)
+byte 2      flags (bit 0 = rhythm on)
+byte 3      move count k (6..16)
+then k x 6  locus, item, action, view, tint, cadence</code></pre>
+              </div>
+            </div>
+            <p>
+              The commitment is a domain-separated SHA-256 of these bytes. The server then applies the pepper and
+              Argon2id with the per-account salt, the same for both protocols.
+            </p>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Combinatorics tables</summary>
+          <div class="panel-body">
+            <h3 class="sub-title">States per move</h3>
+            <div class="table-slot" data-gen="states"></div>
+            <h3 class="sub-title">Protocol 1, no rhythm</h3>
+            <div class="table-slot" data-gen="comb-v1"></div>
+            <h3 class="sub-title">Protocol 1, rhythm on</h3>
+            <div class="table-slot" data-gen="comb-v1-rhythm"></div>
+            <h3 class="sub-title">Protocol 2, no rhythm</h3>
+            <div class="table-slot" data-gen="comb-v2"></div>
+            <h3 class="sub-title">Protocol 2, rhythm on</h3>
+            <div class="table-slot" data-gen="comb-v2-rhythm"></div>
+            <h3 class="sub-title">Protocol 2 against protocol 1</h3>
+            <div class="table-slot" data-gen="comb-compare"></div>
+            <h3 class="sub-title">All lengths 6 to 16 together</h3>
+            <div class="table-slot" data-gen="union"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Worked journeys and Monte Carlo results</summary>
+          <div class="panel-body">
+            <h3 class="sub-title">Fixed example journeys (palace 0)</h3>
+            <div class="table-slot" data-gen="examples"></div>
+            <h3 class="sub-title">Monte Carlo cohorts, 10,000 journeys each</h3>
+            <div class="table-slot" data-gen="monte-carlo"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Lockout and cracking tables</summary>
+          <div class="panel-body">
+            <h3 class="sub-title">Wait after each failure</h3>
+            <div class="table-slot" data-gen="lockout-schedule"></div>
+            <h3 class="sub-title">Online guessing limits</h3>
+            <p class="note">
+              Settings: g free failures, base wait b, growth factor r, longest wait cap, quiet time before the
+              counter resets.
+            </p>
+            <div class="table-slot" data-gen="online"></div>
+            <h3 class="sub-title">Headline breach odds over 100 years</h3>
+            <div class="table-slot" data-gen="headline"></div>
+            <h3 class="sub-title">Offline guessing if the verifier and pepper leak</h3>
+            <div class="table-slot" data-gen="offline"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Where the numbers come from</summary>
+          <div class="panel-body">
+            <ul>
+              <li>Command: <code>make math-tables</code></li>
+              <li>Core: <code>public/wasm/pazzle_core.wasm</code>, 74,394 bytes, version 2.0.0</li>
+              <li>SHA-256: <code class="break">7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95</code></li>
+              <li>Monte Carlo seed 20261220 (mulberry32), 10,000 trials per cohort</li>
+            </ul>
+            <h3 class="sub-title">Cross-checks run by the generator</h3>
+            <div class="table-slot" data-gen="checks"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>Architecture decisions</summary>
+          <div class="panel-body">
+            <ul class="adr-list">
+              <li><code>ADR-0001</code> Stack and WebAssembly: TypeScript browser app with Three.js, Node server, and one dependency-free Rust core shared by both.</li>
+              <li><code>ADR-0002</code> Cryptographic persistence: built-in SQLite in WAL mode, Argon2id verifiers, AES-256-GCM metadata, HttpOnly sessions.</li>
+              <li><code>ADR-0003</code> Lockout and entropy model: ceiling plus bias-adjusted effective entropy, with exponential lockout and quiet-window reset.</li>
+              <li><code>ADR-0004</code> Memory-palace journeys: protocol 2 added next to protocol 1, with 10 palaces, 24 stations and 24 things per palace.</li>
+            </ul>
+          </div>
+        </details>
+
+        <details class="doc-panel">
+          <summary>File layout</summary>
+          <div class="panel-body">
+            <pre class="code-block"><code>crates/pazzle-core/   Rust core: canonical bytes, commitment, entropy, lockout
+server/               Node verifier, SQLite store, Argon2id and AES-GCM, HTTP API
+src/                  TypeScript browser app, Three.js scenes, WebAssembly loader
+public/               Static assets and wasm/pazzle_core.wasm
+containers/           Podman image for building and testing the Rust core
+docs/                 Guides, mathematical proof, threat model
+docs/adr/             Architecture decision records 0001 to 0004
+docs/tools/           Math table generator and its saved output
+docs/site/            This page
+tests/                Unit, functional, regression and security tests</code></pre>
           </div>
         </details>
       </section>
     </main>
-    <footer class="doc-footer"><p>Pazzle v1.1.0 · PROTOTYPE only · Author: Prof Ash · MIT license</p></footer>
-    <script src="./app.js" defer></script>
+
+    <footer class="doc-footer">
+      <p>Pazzle 2.0.0 · Prof Ash (ash@keyexchange.org) · MIT License · Prototype, not for production use</p>
+    </footer>
   </body>
 </html>

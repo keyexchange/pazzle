@@ -14,6 +14,7 @@ interface AccountRow {
   username: string;
   display_name: string;
   role: "user" | "admin";
+  protocol: number;
   scene_id: number;
   use_cadence: number;
   move_count: number;
@@ -68,6 +69,7 @@ function mapAccount(row: AccountRow): AccountRecord {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    protocol: row.protocol === 2 ? 2 : 1,
     sceneId: row.scene_id,
     useCadence: row.use_cadence === 1,
     moveCount: row.move_count,
@@ -120,6 +122,7 @@ export class PazzleStore {
         username TEXT NOT NULL,
         display_name TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'user',
+        protocol INTEGER NOT NULL DEFAULT 1,
         scene_id INTEGER NOT NULL,
         use_cadence INTEGER NOT NULL,
         move_count INTEGER NOT NULL,
@@ -172,6 +175,24 @@ export class PazzleStore {
       CREATE INDEX IF NOT EXISTS idx_audit_account ON audit_events(account_id, created_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_sessions_account ON sessions(account_id);
     `);
+    this.migrateSchema();
+  }
+
+  /**
+   * Idempotent upgrades for databases created by older releases.
+   * 2.0.0: accounts gain `protocol` (1 = shape worlds, 2 = memory palaces). Existing rows are protocol 1.
+   */
+  private migrateSchema(): void {
+    const columns = this.db.prepare("PRAGMA table_info(accounts)").all() as unknown as { name: string }[];
+    if (!columns.some((c) => c.name === "protocol")) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN protocol INTEGER NOT NULL DEFAULT 1;");
+    }
+  }
+
+  /** Column names of the accounts table, for diagnostics and migration tests. */
+  accountColumns(): string[] {
+    const columns = this.db.prepare("PRAGMA table_info(accounts)").all() as unknown as { name: string }[];
+    return columns.map((c) => c.name);
   }
 
   close(): void {
@@ -181,12 +202,12 @@ export class PazzleStore {
   createAccount(account: AccountRecord): void {
     const stmt = this.db.prepare(`
       INSERT INTO accounts (
-        id, tenant_id, username, display_name, role,
+        id, tenant_id, username, display_name, role, protocol,
         scene_id, use_cadence, move_count, effective_bits, strength_tier,
         kdf_salt_hex, verifier_hash_hex, metadata_enc, lockout_profile,
         failed_attempts, locked_until_ms, last_failure_ms,
         created_at_ms, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       account.id,
@@ -194,6 +215,7 @@ export class PazzleStore {
       account.username,
       account.displayName,
       account.role,
+      account.protocol,
       account.sceneId,
       account.useCadence ? 1 : 0,
       account.moveCount,
@@ -242,6 +264,7 @@ export class PazzleStore {
 
   updateAccountCredential(params: {
     id: string;
+    protocol: 1 | 2;
     sceneId: number;
     useCadence: boolean;
     moveCount: number;
@@ -254,13 +277,14 @@ export class PazzleStore {
   }): void {
     const stmt = this.db.prepare(`
       UPDATE accounts
-      SET scene_id = ?, use_cadence = ?, move_count = ?, effective_bits = ?,
+      SET protocol = ?, scene_id = ?, use_cadence = ?, move_count = ?, effective_bits = ?,
           strength_tier = ?, kdf_salt_hex = ?, verifier_hash_hex = ?,
           metadata_enc = ?, failed_attempts = 0, locked_until_ms = 0,
           last_failure_ms = 0, updated_at_ms = ?
       WHERE id = ?
     `);
     stmt.run(
+      params.protocol,
       params.sceneId,
       params.useCadence ? 1 : 0,
       params.moveCount,

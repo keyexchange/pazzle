@@ -25,7 +25,6 @@ const MIME_TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
-  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json; charset=utf-8",
@@ -40,6 +39,23 @@ export interface AppOptions {
   secureCookies?: boolean;
   rateLimitMaxPerMinute?: number;
   now?: () => number;
+  /** Optional mount prefix such as "/pazzle". When set, the app is served only under that prefix. */
+  basePath?: string;
+}
+
+const BASE_PATH_PATTERN = /^\/[a-z0-9][a-z0-9_-]{0,62}$/;
+
+/** Normalize a mount prefix ("pazzle", "/pazzle/" -> "/pazzle"); empty means root. Throws on anything unsafe. */
+export function normalizeBasePath(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/^\/+|\/+$/g, "");
+  if (trimmed === "") {
+    return "";
+  }
+  const candidate = `/${trimmed}`;
+  if (!BASE_PATH_PATTERN.test(candidate)) {
+    throw new Error("Base path must be one lowercase segment of letters, digits, '-' or '_'.");
+  }
+  return candidate;
 }
 
 class RateLimiter {
@@ -88,9 +104,9 @@ export function parseCookies(header: string | undefined): Record<string, string>
 function formatCookie(
   name: string,
   value: string,
-  options: { httpOnly: boolean; secure: boolean; maxAgeSec: number },
+  options: { httpOnly: boolean; secure: boolean; maxAgeSec: number; path: string },
 ): string {
-  const parts = [`${name}=${value}`, "Path=/", "SameSite=Strict", `Max-Age=${options.maxAgeSec}`];
+  const parts = [`${name}=${value}`, `Path=${options.path}`, "SameSite=Strict", `Max-Age=${options.maxAgeSec}`];
   if (options.httpOnly) {
     parts.push("HttpOnly");
   }
@@ -102,16 +118,16 @@ function formatCookie(
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
-  let bodyBytes = 0;
+  let receivedBytes = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
-    bodyBytes += buf.length;
-    if (bodyBytes > MAX_BODY_BYTES) {
+    receivedBytes += buf.length;
+    if (receivedBytes > MAX_BODY_BYTES) {
       throw new ServiceError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds 64 KB limit.");
     }
     chunks.push(buf);
   }
-  if (bodyBytes === 0) {
+  if (receivedBytes === 0) {
     return {};
   }
   try {
@@ -131,9 +147,18 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export function createRequestHandler(options: AppOptions) {
   const now = options.now ?? (() => Date.now());
   const secureCookies = options.secureCookies ?? false;
-  const sessionCookieName = secureCookies ? "__Host-pazzle_session" : "pazzle_session";
-  const csrfCookieName = secureCookies ? "__Host-pazzle_csrf" : "pazzle_csrf";
   const limiter = new RateLimiter(options.rateLimitMaxPerMinute ?? 120);
+  const basePath = normalizeBasePath(options.basePath);
+  // __Host- cookies must use Path=/, so a mounted app uses __Secure- scoped to its own prefix.
+  const cookiePath = basePath ? `${basePath}/` : "/";
+  const securePrefix = basePath ? "__Secure-" : "__Host-";
+  const sessionCookieName = secureCookies ? `${securePrefix}pazzle_session` : "pazzle_session";
+  const csrfCookieName = secureCookies ? `${securePrefix}pazzle_csrf` : "pazzle_csrf";
+  const cookie = (
+    name: string,
+    value: string,
+    opts: { httpOnly: boolean; secure: boolean; maxAgeSec: number },
+  ): string => formatCookie(name, value, { ...opts, path: cookiePath });
 
   function setSecurityHeaders(res: ServerResponse, isApi: boolean): void {
     res.setHeader(
@@ -220,7 +245,22 @@ export function createRequestHandler(options: AppOptions) {
     }
 
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const pathname = url.pathname;
+    let pathname = url.pathname;
+    if (basePath) {
+      if (pathname === basePath) {
+        // Relative URLs in the app need the trailing slash.
+        setSecurityHeaders(res, false);
+        res.statusCode = 308;
+        res.setHeader("Location", `${basePath}/${url.search}`);
+        res.end();
+        return;
+      }
+      if (!pathname.startsWith(`${basePath}/`)) {
+        sendJson(res, 404, { error: "NOT_FOUND", message: "Resource not found." });
+        return;
+      }
+      pathname = pathname.slice(basePath.length);
+    }
     const isApi = pathname.startsWith("/api/");
 
     if (isApi) {
@@ -241,9 +281,11 @@ export function createRequestHandler(options: AppOptions) {
       if (pathname === "/api/health" && method === "GET") {
         sendJson(res, 200, {
           status: "ok",
-          version: "1.1.0",
+          version: "2.0.0",
           wasmCoreVersion: options.wasm.versionString(),
           statesPerMove: options.wasm.statesPerMove(),
+          palaceStatesPerMove: options.wasm.statesPerMove(2),
+          protocols: [1, 2],
           accountsEnrolled: options.store.countAccounts(),
         });
         return;
@@ -255,7 +297,7 @@ export function createRequestHandler(options: AppOptions) {
           res,
           200,
           { csrfToken: token },
-          [formatCookie(csrfCookieName, token, { httpOnly: false, secure: secureCookies, maxAgeSec: 3600 })],
+          [cookie(csrfCookieName, token, { httpOnly: false, secure: secureCookies, maxAgeSec: 3600 })],
         );
         return;
       }
@@ -306,12 +348,12 @@ export function createRequestHandler(options: AppOptions) {
             csrfToken: enrolled.csrfToken,
           },
           [
-            formatCookie(sessionCookieName, enrolled.sessionToken, {
+            cookie(sessionCookieName, enrolled.sessionToken, {
               httpOnly: true,
               secure: secureCookies,
               maxAgeSec: 1800,
             }),
-            formatCookie(csrfCookieName, enrolled.csrfToken, {
+            cookie(csrfCookieName, enrolled.csrfToken, {
               httpOnly: false,
               secure: secureCookies,
               maxAgeSec: 1800,
@@ -354,12 +396,12 @@ export function createRequestHandler(options: AppOptions) {
             csrfToken: verified.csrfToken,
           },
           [
-            formatCookie(sessionCookieName, verified.sessionToken, {
+            cookie(sessionCookieName, verified.sessionToken, {
               httpOnly: true,
               secure: secureCookies,
               maxAgeSec: 1800,
             }),
-            formatCookie(csrfCookieName, verified.csrfToken, {
+            cookie(csrfCookieName, verified.csrfToken, {
               httpOnly: false,
               secure: secureCookies,
               maxAgeSec: 1800,
@@ -433,7 +475,7 @@ export function createRequestHandler(options: AppOptions) {
           200,
           { authenticated: false },
           [
-            formatCookie(sessionCookieName, "", {
+            cookie(sessionCookieName, "", {
               httpOnly: true,
               secure: secureCookies,
               maxAgeSec: 0,
@@ -456,7 +498,7 @@ export function createRequestHandler(options: AppOptions) {
           200,
           { deleted: true },
           [
-            formatCookie(sessionCookieName, "", {
+            cookie(sessionCookieName, "", {
               httpOnly: true,
               secure: secureCookies,
               maxAgeSec: 0,
@@ -472,8 +514,16 @@ export function createRequestHandler(options: AppOptions) {
       }
 
       if (method === "GET" || method === "HEAD") {
-        if (options.docsDir && (pathname === "/docs" || pathname.startsWith("/docs/"))) {
-          const sub = pathname === "/docs" ? "index.html" : pathname.slice("/docs/".length);
+        if (options.docsDir && pathname === "/docs") {
+          // The docs page uses relative asset URLs, so it needs the trailing slash.
+          setSecurityHeaders(res, false);
+          res.statusCode = 308;
+          res.setHeader("Location", `${basePath}/docs/${url.search}`);
+          res.end();
+          return;
+        }
+        if (options.docsDir && pathname.startsWith("/docs/")) {
+          const sub = pathname.slice("/docs/".length);
           if (serveStaticFile(res, options.docsDir, sub, method === "HEAD")) {
             return;
           }

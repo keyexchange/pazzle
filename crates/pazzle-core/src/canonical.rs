@@ -13,6 +13,16 @@ pub const MIN_MOVES: usize = 6;
 pub const MAX_MOVES: usize = 16;
 pub const MAX_DURATION_MS: u32 = 10_000;
 
+/// Protocol 2 (memory-palace journeys) constants. See ADR-0004.
+pub const PALACE_PROTOCOL_VERSION: u8 = 2;
+pub const PALACE_COUNT: u8 = 10;
+pub const LOCI_PER_PALACE: u8 = 24;
+pub const ITEMS_PER_PALACE: u8 = 24;
+pub const LOCI_PER_ZONE: u8 = 6;
+pub const ACTION_COUNT: u8 = 6;
+pub const VIEW_COUNT: u8 = 8;
+pub const TINT_COUNT: u8 = 4;
+
 /// Single discrete move performed inside a 3D Pazzle scene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MoveTuple {
@@ -21,6 +31,17 @@ pub struct MoveTuple {
     pub sector: u8,   // 0..7 (4 azimuth quadrants x 2 pitch bands)
     pub harmonic: u8, // 0..3 (Pure, Echo, Prism, Nova)
     pub cadence: u8,  // 0..2 (Brisk, Steady, Measured) — 0 for move 0 or non-cadence mode
+}
+
+/// One memory-palace move: leave a thing at a station and make it do something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PalaceMove {
+    pub locus: u8,   // 0..23 station on the numbered walk (4 zones of 6)
+    pub item: u8,    // 0..23 character or object from the palace
+    pub action: u8,  // 0..5 (Stand, Spin, Hop, Topple, Grow, Float)
+    pub view: u8,    // 0..7 (4 compass quadrants x 2 heights)
+    pub tint: u8,    // 0..3 (Gold, Rose, Sea, Leaf)
+    pub cadence: u8, // 0..2 (brisk, steady, measured) — 0 for move 0 or rhythm off
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +55,11 @@ pub enum ValidationError {
     InvalidSector { index: usize, value: u8 },
     InvalidHarmonic { index: usize, value: u8 },
     InvalidCadence { index: usize, value: u8 },
+    InvalidLocus { index: usize, value: u8 },
+    InvalidItem { index: usize, value: u8 },
+    InvalidAction { index: usize, value: u8 },
+    InvalidView { index: usize, value: u8 },
+    InvalidTint { index: usize, value: u8 },
 }
 
 /// Validate a sequence against protocol bounds and the 10-second completion window.
@@ -96,6 +122,75 @@ pub fn encode_canonical(
         out.push(m.verb);
         out.push(m.sector);
         out.push(m.harmonic);
+        out.push(cadence);
+    }
+    Ok(out)
+}
+
+/// Validate a protocol 2 journey against ADR-0004 bounds and the 10-second window.
+pub fn validate_palace_sequence(
+    scene_id: u8,
+    use_cadence: bool,
+    duration_ms: u32,
+    moves: &[PalaceMove],
+) -> Result<(), ValidationError> {
+    if scene_id >= PALACE_COUNT {
+        return Err(ValidationError::InvalidScene(scene_id));
+    }
+    if moves.len() < MIN_MOVES {
+        return Err(ValidationError::TooFewMoves(moves.len()));
+    }
+    if moves.len() > MAX_MOVES {
+        return Err(ValidationError::TooManyMoves(moves.len()));
+    }
+    if duration_ms > MAX_DURATION_MS {
+        return Err(ValidationError::DurationExceeded(duration_ms));
+    }
+    for (index, m) in moves.iter().enumerate() {
+        if m.locus >= LOCI_PER_PALACE {
+            return Err(ValidationError::InvalidLocus { index, value: m.locus });
+        }
+        if m.item >= ITEMS_PER_PALACE {
+            return Err(ValidationError::InvalidItem { index, value: m.item });
+        }
+        if m.action >= ACTION_COUNT {
+            return Err(ValidationError::InvalidAction { index, value: m.action });
+        }
+        if m.view >= VIEW_COUNT {
+            return Err(ValidationError::InvalidView { index, value: m.view });
+        }
+        if m.tint >= TINT_COUNT {
+            return Err(ValidationError::InvalidTint { index, value: m.tint });
+        }
+        if use_cadence && m.cadence >= CADENCE_BUCKETS {
+            return Err(ValidationError::InvalidCadence { index, value: m.cadence });
+        }
+    }
+    Ok(())
+}
+
+/// Encode a validated protocol 2 journey into canonical bytes:
+/// `[0x02][scene][flags][k]` then `k x [locus, item, action, view, tint, cadence]`.
+/// Cadence is written as 0 for move 0 and whenever rhythm is off.
+pub fn encode_palace_canonical(
+    scene_id: u8,
+    use_cadence: bool,
+    moves: &[PalaceMove],
+) -> Result<Vec<u8>, ValidationError> {
+    validate_palace_sequence(scene_id, use_cadence, 0, moves)?;
+    let flags = if use_cadence { 0x01u8 } else { 0x00u8 };
+    let mut out = Vec::with_capacity(4 + moves.len() * 6);
+    out.push(PALACE_PROTOCOL_VERSION);
+    out.push(scene_id);
+    out.push(flags);
+    out.push(moves.len() as u8);
+    for (idx, m) in moves.iter().enumerate() {
+        let cadence = if use_cadence && idx > 0 { m.cadence } else { 0 };
+        out.push(m.locus);
+        out.push(m.item);
+        out.push(m.action);
+        out.push(m.view);
+        out.push(m.tint);
         out.push(cadence);
     }
     Ok(out)

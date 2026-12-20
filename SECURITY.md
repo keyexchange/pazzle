@@ -1,31 +1,40 @@
-# Security Policy (`v1.1.0`)
+# Security policy (`v2.0.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
-**PROTOTYPE only.** Use disposable local accounts. Neither story recall nor the policy score establishes identity, phishing resistance or a minimum level of security.
+Pazzle is a local prototype. Use disposable accounts and test identities. Neither a memorized journey nor the entropy score has been shown to establish identity, resist phishing or meet a production security bar, and no external review has been done.
 
-## Supported Versions
+## Supported versions
 
 | Version | Supported |
 |---|---|
-| `1.1.x` | Yes |
+| `2.0.x` | Yes |
+| `1.1.x` | No (rolled back) |
+| `1.0.x` | No; its protocol 1 keys are still accepted by 2.0.x |
 
-## Prototype controls
+## Controls in the code
 
-- **Passwordless Spatial Commitments:** Canonicalized deterministically in Rust/WebAssembly (`crates/pazzle-core`, zero unsafe blocks, zero third-party Rust crates) and bound to `tenant_id || username || scene_id || flags || moves` via domain-separated SHA-256.
-- **Memory-Hard Credential Storage:** Every commitment is HMAC-SHA256 peppered (`PAZZLE_PEPPER_KEY`) and hashed with Argon2id (`64 MiB` memory, `3` passes, `1` lane, `256-bit` unique CSPRNG salt).
-- **At-Rest Metadata Encryption:** Account telemetry metadata is authenticated and encrypted with AES-256-GCM (`PAZZLE_ENC_KEY`, random 96-bit IV per write).
-- **Session & CSRF Hardening:** Sessions expire after 30 minutes, store only SHA-256 token digests in SQLite, use `HttpOnly; SameSite=Strict` cookies (`__Host-` + `Secure` when `PAZZLE_SECURE_COOKIES=1`), and enforce constant-time CSRF token validation on all mutating endpoints.
-- **Browser Hardening:** Strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Cache-Control: no-store` on `/api/*`, and zero unsafe DOM sinks (`innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`).
-- **Exponential Backoff & Auto-Reset:** Server-enforced doubling/tripling delays after configurable grace attempts, capped at 24 hours, with automatic reset after a configurable quiet period.
+- **Sequence commitments:** both protocols are canonicalized in Rust/WebAssembly (`crates/pazzle-core`, no unsafe blocks, no third-party Rust crates) and bound to `tenant_id || username || canonical bytes` with domain-separated SHA-256. The first canonical byte is the protocol (`0x01` shape worlds, `0x02` memory palaces), so the two can never collide.
+- **Memory-hard storage:** every commitment is HMAC-SHA256 peppered (`PAZZLE_PEPPER_KEY`) and hashed with Argon2id (`64 MiB` memory, `3` passes, `1` lane, unique 256-bit CSPRNG salt).
+- **Metadata encryption:** account metadata is encrypted with AES-256-GCM (`PAZZLE_ENC_KEY`, random 96-bit IV per write).
+- **Input validation:** the server checks `protocol` (`INVALID_PROTOCOL`), scene range per protocol and every move field before the core validates them again. A wrong-protocol sign-in fails like any wrong sequence and reveals nothing about the account.
+- **Sessions and CSRF:** sessions expire after 30 minutes, only SHA-256 token digests are stored, cookies are `HttpOnly; SameSite=Strict`, and with `PAZZLE_SECURE_COOKIES=1` they are `Secure` and use the `__Host-` prefix with `Path=/` at the root, or the `__Secure-` prefix with `Path=/<base>/` under `PAZZLE_BASE_PATH`, and CSRF tokens are checked in constant time on every mutating endpoint.
+- **Browser hardening:** strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Cache-Control: no-store` on `/api/*`, and no unsafe DOM sinks (`innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`).
+- **Exponential backoff with auto-reset:** server-enforced doubling or tripling delays after the grace attempts, capped at 24 hours, with automatic reset after a quiet period.
+- **Local only:** the server binds to `127.0.0.1`.
 
-## Reporting a Vulnerability
+## Known limits
 
-Please report security issues privately to `ash@keyexchange.org` with reproduction steps, affected files, and impact assessment. Do not open public issues for undisclosed vulnerabilities.
+- Anyone who sees the screen during sign-in can learn the journey.
+- The effective entropy estimate uses hand-set discounts and has not been fitted to real user choices. Walk-order journeys and popular things are only partly discounted. See the [threat model](docs/threat-model.md) and [mathematical proof](docs/mathematical-proof.md), section 2.5.
 
-## Planned Security Enhancements
+## Reporting a vulnerability
+
+Report security issues privately to `ash@keyexchange.org` with reproduction steps, affected files and impact. Do not open public issues for undisclosed vulnerabilities.
+
+## Planned security work
 
 - `TODO(security)`: OAuth 2.0 / OIDC identity-provider integration.
-- `TODO(security)`: Optional FIDO2/WebAuthn MFA step-up for administrative recovery.
-- `TODO(security)`: External KMS integration for `PAZZLE_PEPPER_KEY` and `PAZZLE_ENC_KEY`.
-- `TODO(security)`: Known-pattern blocklist screening in addition to the bias-adjusted min-entropy floor.
+- `TODO(security)`: Optional FIDO2/WebAuthn step-up for administrative recovery.
+- `TODO(security)`: External KMS for `PAZZLE_PEPPER_KEY` and `PAZZLE_ENC_KEY`.
+- `TODO(security)`: Blocklist of common journeys and sequences next to the effective-entropy floor.

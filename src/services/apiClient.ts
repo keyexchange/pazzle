@@ -4,9 +4,14 @@ import type {
   LockoutProfileId,
   LockoutStateInfo,
   PublicAccountInfo,
+  AnySequencePayload,
   PublicEntropySummary,
-  SequencePayload,
 } from "../types.ts";
+
+/** Always send an explicit protocol so the server never has to guess. */
+function withProtocol(sequence: AnySequencePayload): AnySequencePayload {
+  return { ...sequence, protocol: sequence.protocol ?? 1 } as AnySequencePayload;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -28,7 +33,8 @@ export class PazzleApiClient {
 
   constructor(options: { fetchImpl?: typeof fetch; baseUrl?: string } = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    this.baseUrl = options.baseUrl ?? "";
+    // "." keeps API calls relative to the page, so the app works at / and under a subpath such as /pazzle/.
+    this.baseUrl = options.baseUrl ?? ".";
   }
 
   async ensureCsrf(): Promise<string> {
@@ -49,6 +55,8 @@ export class PazzleApiClient {
     version: string;
     wasmCoreVersion: string;
     statesPerMove: number;
+    palaceStatesPerMove: number;
+    protocols: number[];
     accountsEnrolled: number;
   }> {
     return this.request("GET", "/api/health");
@@ -70,14 +78,14 @@ export class PazzleApiClient {
     tenantId: string;
     username: string;
     lockoutProfile: LockoutProfileId;
-    sequence: SequencePayload;
+    sequence: AnySequencePayload;
   }): Promise<{
     evaluation: PublicEntropySummary;
     meetsPolicy: boolean;
     minRequiredBits: number;
     maxAttempts100y: number;
   }> {
-    return this.request("POST", "/api/analyze", params, true);
+    return this.request("POST", "/api/analyze", { ...params, sequence: withProtocol(params.sequence) }, true);
   }
 
   async enroll(params: {
@@ -85,7 +93,7 @@ export class PazzleApiClient {
     username: string;
     displayName: string;
     lockoutProfile: LockoutProfileId;
-    sequence: SequencePayload;
+    sequence: AnySequencePayload;
   }): Promise<{
     account: PublicAccountInfo;
     evaluation: PublicEntropySummary;
@@ -95,7 +103,7 @@ export class PazzleApiClient {
       account: PublicAccountInfo;
       evaluation: PublicEntropySummary;
       csrfToken: string;
-    }>("POST", "/api/enroll", params, true);
+    }>("POST", "/api/enroll", { ...params, sequence: withProtocol(params.sequence) }, true);
     this.csrfToken = res.csrfToken;
     return res;
   }
@@ -112,7 +120,7 @@ export class PazzleApiClient {
     tenantId: string;
     username: string;
     challengeNonce: string;
-    sequence: SequencePayload;
+    sequence: AnySequencePayload;
   }): Promise<{
     authenticated: boolean;
     account: PublicAccountInfo;
@@ -122,16 +130,24 @@ export class PazzleApiClient {
       authenticated: boolean;
       account: PublicAccountInfo;
       csrfToken: string;
-    }>("POST", "/api/verify", params, true);
+    }>("POST", "/api/verify", { ...params, sequence: withProtocol(params.sequence) }, true);
     this.csrfToken = res.csrfToken;
     return res;
   }
 
   async rotateSequence(params: {
-    currentSequence: SequencePayload;
-    newSequence: SequencePayload;
+    currentSequence: AnySequencePayload;
+    newSequence: AnySequencePayload;
   }): Promise<{ account: PublicAccountInfo }> {
-    return this.request("POST", "/api/account/rotate", params, true);
+    return this.request(
+      "POST",
+      "/api/account/rotate",
+      {
+        currentSequence: withProtocol(params.currentSequence),
+        newSequence: withProtocol(params.newSequence),
+      },
+      true,
+    );
   }
 
   async updatePolicy(lockoutProfile: LockoutProfileId): Promise<{ account: PublicAccountInfo }> {

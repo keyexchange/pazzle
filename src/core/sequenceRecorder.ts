@@ -1,5 +1,5 @@
-import type { SequencePayload } from "../types.ts";
-import type { MoveTuple, PazzleWasmEngine, WasmEntropyEvaluation } from "../wasm/loader.ts";
+import type { PalaceSequencePayload, SequencePayload } from "../types.ts";
+import type { MoveTuple, PalaceMove, PazzleWasmEngine, WasmEntropyEvaluation } from "../wasm/loader.ts";
 
 export const MAX_SEQUENCE_DURATION_MS = 10_000;
 export const MIN_SEQUENCE_MOVES = 6;
@@ -29,8 +29,6 @@ export class SequenceRecorder {
   private lastMoveAtMs: number | null = null;
   private moves: MoveTuple[] = [];
   private expired = false;
-  private times: number[] = [];
-  private study = false;
   private readonly wasm: PazzleWasmEngine;
   private readonly now: () => number;
 
@@ -39,11 +37,6 @@ export class SequenceRecorder {
     this.sceneId = initialSceneId;
     this.useCadence = useCadence;
     this.now = now;
-  }
-
-  setStudy(enabled: boolean): void {
-    this.study = enabled;
-    this.reset();
   }
 
   setScene(sceneId: number): RecorderState {
@@ -60,7 +53,6 @@ export class SequenceRecorder {
     this.startedAtMs = null;
     this.lastMoveAtMs = null;
     this.moves = [];
-    this.times = [];
     this.expired = false;
     return this.snapshot();
   }
@@ -70,8 +62,6 @@ export class SequenceRecorder {
       return this.snapshot();
     }
     this.moves.pop();
-    this.times.pop();
-    this.lastMoveAtMs = this.times.at(-1) ?? null;
     if (this.moves.length === 0) {
       this.startedAtMs = null;
       this.lastMoveAtMs = null;
@@ -102,7 +92,7 @@ export class SequenceRecorder {
       this.startedAtMs = currentMs;
     }
     const elapsed = currentMs - this.startedAtMs;
-    if (!this.study && elapsed > MAX_SEQUENCE_DURATION_MS) {
+    if (elapsed > MAX_SEQUENCE_DURATION_MS) {
       this.expired = true;
       return {
         accepted: false,
@@ -115,7 +105,6 @@ export class SequenceRecorder {
     const delta = this.lastMoveAtMs === null ? 0 : Math.max(0, currentMs - this.lastMoveAtMs);
     const cadence = this.moves.length === 0 ? 0 : this.wasm.quantizeCadenceMs(delta);
     this.lastMoveAtMs = currentMs;
-    this.times.push(currentMs);
 
     this.moves.push({
       node: input.node,
@@ -153,20 +142,19 @@ export class SequenceRecorder {
     return res.ok ? res : null;
   }
 
-  toPayload(): SequencePayload {
-    // Time the performance, not the time spent reading the review panel.
-    const durationMs = this.startedAtMs === null ? 0 : Math.max(0, this.lastMoveAtMs! - this.startedAtMs);
+  toPayload(atMs = this.now()): SequencePayload {
+    const durationMs = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
     return {
       sceneId: this.sceneId,
       useCadence: this.useCadence,
-      durationMs,
+      durationMs: Math.min(MAX_SEQUENCE_DURATION_MS, durationMs),
       moves: this.moves.map((m) => ({ ...m })),
     };
   }
 
   snapshot(atMs = this.now()): RecorderState {
     const elapsedMs = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
-    const expired = this.expired || !this.study && (this.startedAtMs !== null && elapsedMs > MAX_SEQUENCE_DURATION_MS);
+    const expired = this.expired || (this.startedAtMs !== null && elapsedMs > MAX_SEQUENCE_DURATION_MS);
     return {
       sceneId: this.sceneId,
       useCadence: this.useCadence,
@@ -176,5 +164,176 @@ export class SequenceRecorder {
       moves: this.moves.map((m) => ({ ...m })),
       expired,
     };
+  }
+}
+
+export interface PalaceRecorderState {
+  sceneId: number;
+  useCadence: boolean;
+  /** Timed runs (practice, enroll, sign-in) stop after 10 seconds. Study is untimed. */
+  timed: boolean;
+  startedAtMs: number | null;
+  lastMoveAtMs: number | null;
+  elapsedMs: number;
+  moves: PalaceMove[];
+  expired: boolean;
+}
+
+export interface PalaceMoveInput {
+  locus: number;
+  item: number;
+  action: number;
+  view: number;
+  tint: number;
+  tenantId?: string;
+  username?: string;
+}
+
+export interface RecordPalaceMoveResult {
+  accepted: boolean;
+  reason?: string;
+  state: PalaceRecorderState;
+  evaluation: WasmEntropyEvaluation | null;
+}
+
+/** Records a memory-palace journey (protocol 2). */
+export class PalaceRecorder {
+  private sceneId: number;
+  private useCadence: boolean;
+  private timed: boolean;
+  private startedAtMs: number | null = null;
+  private lastMoveAtMs: number | null = null;
+  private moves: PalaceMove[] = [];
+  private expired = false;
+  private readonly wasm: PazzleWasmEngine;
+  private readonly now: () => number;
+
+  constructor(wasm: PazzleWasmEngine, palaceId = 0, useCadence = false, timed = false, now = () => Date.now()) {
+    this.wasm = wasm;
+    this.sceneId = palaceId;
+    this.useCadence = useCadence;
+    this.timed = timed;
+    this.now = now;
+  }
+
+  setPalace(palaceId: number): PalaceRecorderState {
+    this.sceneId = palaceId;
+    return this.reset();
+  }
+
+  setUseCadence(useCadence: boolean): PalaceRecorderState {
+    this.useCadence = useCadence;
+    return this.snapshot();
+  }
+
+  setTimed(timed: boolean): PalaceRecorderState {
+    this.timed = timed;
+    return this.reset();
+  }
+
+  reset(): PalaceRecorderState {
+    this.startedAtMs = null;
+    this.lastMoveAtMs = null;
+    this.moves = [];
+    this.expired = false;
+    return this.snapshot();
+  }
+
+  undoLast(): PalaceRecorderState {
+    this.moves.pop();
+    if (this.moves.length === 0) {
+      this.startedAtMs = null;
+      this.lastMoveAtMs = null;
+      this.expired = false;
+    }
+    return this.snapshot();
+  }
+
+  recordMove(input: PalaceMoveInput): RecordPalaceMoveResult {
+    const currentMs = this.now();
+    const tenant = input.tenantId ?? "default-org";
+    const user = input.username ?? "preview-user";
+    if (this.moves.length >= MAX_SEQUENCE_MOVES) {
+      return {
+        accepted: false,
+        reason: `A journey has at most ${MAX_SEQUENCE_MOVES} moves.`,
+        state: this.snapshot(currentMs),
+        evaluation: this.evaluateCurrent(tenant, user, currentMs),
+      };
+    }
+    if (this.startedAtMs === null) {
+      this.startedAtMs = currentMs;
+    }
+    if (this.timed && currentMs - this.startedAtMs > MAX_SEQUENCE_DURATION_MS) {
+      this.expired = true;
+      return {
+        accepted: false,
+        reason: "The 10 seconds ran out. Press Start over to try again.",
+        state: this.snapshot(currentMs),
+        evaluation: null,
+      };
+    }
+    const delta = this.lastMoveAtMs === null ? 0 : Math.max(0, currentMs - this.lastMoveAtMs);
+    const cadence = this.moves.length === 0 || !this.useCadence ? 0 : this.wasm.quantizeCadenceMs(delta);
+    this.lastMoveAtMs = currentMs;
+    this.moves.push({
+      locus: input.locus,
+      item: input.item,
+      action: input.action,
+      view: input.view,
+      tint: input.tint,
+      cadence,
+    });
+    return {
+      accepted: true,
+      state: this.snapshot(currentMs),
+      evaluation: this.evaluateCurrent(tenant, user, currentMs),
+    };
+  }
+
+  evaluateCurrent(tenantId: string, username: string, atMs = this.now()): WasmEntropyEvaluation | null {
+    if (this.moves.length < MIN_SEQUENCE_MOVES) {
+      return null;
+    }
+    const res = this.wasm.evaluateSequence({
+      protocol: 2,
+      sceneId: this.sceneId,
+      useCadence: this.useCadence,
+      durationMs: this.durationAt(atMs),
+      tenantId,
+      username,
+      moves: this.moves,
+    });
+    return res.ok ? res : null;
+  }
+
+  toPayload(atMs = this.now()): PalaceSequencePayload {
+    return {
+      protocol: 2,
+      sceneId: this.sceneId,
+      useCadence: this.useCadence,
+      durationMs: this.durationAt(atMs),
+      moves: this.moves.map((m) => ({ ...m })),
+    };
+  }
+
+  snapshot(atMs = this.now()): PalaceRecorderState {
+    const elapsedMs = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
+    const expired = this.expired || (this.timed && this.startedAtMs !== null && elapsedMs > MAX_SEQUENCE_DURATION_MS);
+    return {
+      sceneId: this.sceneId,
+      useCadence: this.useCadence,
+      timed: this.timed,
+      startedAtMs: this.startedAtMs,
+      lastMoveAtMs: this.lastMoveAtMs,
+      elapsedMs,
+      moves: this.moves.map((m) => ({ ...m })),
+      expired,
+    };
+  }
+
+  private durationAt(atMs: number): number {
+    const raw = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
+    return Math.min(MAX_SEQUENCE_DURATION_MS, raw);
   }
 }
