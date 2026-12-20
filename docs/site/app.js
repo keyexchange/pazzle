@@ -80,7 +80,7 @@
       }
     });
     if (searchCount) {
-      searchCount.textContent = q ? `${visible} match(es)` : "";
+      searchCount.textContent = q ? `${visible} ${visible === 1 ? "match" : "matches"}` : "";
     }
     if (searchClear) {
       searchClear.hidden = !q;
@@ -123,10 +123,10 @@
     svg.appendChild(svgNode("title", undefined, "Pazzle Browser, WASM Core, Node Verifier, and SQLite Architecture"));
 
     const boxes = [
-      { x: 14, label: "3D WebGL2 SPA", sub: "6 worlds · 24 nodes" },
-      { x: 224, label: "Rust/WASM Core", sub: "Canonical + Entropy" },
-      { x: 434, label: "Node.js Verifier", sub: "CSRF + Argon2id" },
-      { x: 644, label: "SQLite WAL Store", sub: "Salted + AES-GCM" },
+      { x: 14, label: "Memory palace", sub: "Timed replay" },
+      { x: 224, label: "Rust/WASM Core", sub: "Move evaluation" },
+      { x: 434, label: "Node.js Verifier", sub: "Account checks" },
+      { x: 644, label: "SQLite WAL Store", sub: "Account records" },
     ];
     boxes.forEach((b, idx) => {
       svg.appendChild(
@@ -172,83 +172,33 @@
     archSlot.replaceChildren(svg);
   }
 
-  // 2. Verified Entropy Growth Chart (6 to 16 moves, exact pazzle_core.wasm values)
-  const entropySlot = document.getElementById("entropy-chart-slot");
-  if (entropySlot) {
-    const data = [
-      { moves: 6, base: 75.6, cadence: 83.53 },
-      { moves: 7, base: 87.77, cadence: 97.28 },
-      { moves: 8, base: 99.94, cadence: 111.04 },
-      { moves: 9, base: 112.11, cadence: 124.79 },
-      { moves: 10, base: 124.28, cadence: 138.55 },
-      { moves: 12, base: 148.62, cadence: 166.06 },
-      { moves: 16, base: 197.3, cadence: 221.08 },
-    ];
+  // Read one world’s ordered room names from the catalog printed below the guide.
+  const roomSlot = document.getElementById("room-chart-slot");
+  const world = document.querySelector("#places details");
+  if (roomSlot && world) {
+    const rooms = new Map();
+    world.querySelectorAll("tbody tr").forEach((row) => {
+      const name = row.children[1].textContent;
+      rooms.set(name, (rooms.get(name) || 0) + 1);
+    });
     const svg = svgNode("svg", {
-      viewBox: "0 0 760 220",
-      width: "100%",
-      role: "img",
-      "aria-label": "Combinatorial entropy bits by sequence move length",
+      viewBox: "0 0 560 115", width: "100%", role: "img",
+      "aria-label": "Courtyard, Library, Workshop and Tower each have two rows of three figures.",
     });
-    svg.appendChild(svgNode("title", undefined, "Verified Combinatorial Entropy (Bits) for 6 to 16 Moves"));
-
-    data.forEach((d, idx) => {
-      const gx = 32 + idx * 102;
-      const hBase = Math.round((d.base / 230) * 145);
-      const hCad = Math.round((d.cadence / 230) * 145);
-
-      svg.appendChild(
-        svgNode("rect", {
-          x: gx,
-          y: 175 - hBase,
-          width: 32,
-          height: hBase,
-          rx: 5,
-          fill: "var(--accent)",
-          class: "bar-grow",
-        }),
-      );
-      svg.appendChild(
-        svgNode("rect", {
-          x: gx + 36,
-          y: 175 - hCad,
-          width: 32,
-          height: hCad,
-          rx: 5,
-          fill: "var(--ok)",
-          class: "bar-grow",
-        }),
-      );
-      svg.appendChild(
-        svgNode(
-          "text",
-          { x: gx + 16, y: 168 - hBase, "text-anchor": "middle", "font-size": 10, fill: "currentColor" },
-          d.base.toFixed(0),
-        ),
-      );
-      svg.appendChild(
-        svgNode(
-          "text",
-          { x: gx + 52, y: 168 - hCad, "text-anchor": "middle", "font-size": 10, fill: "currentColor" },
-          d.cadence.toFixed(0),
-        ),
-      );
-      svg.appendChild(
-        svgNode(
-          "text",
-          { x: gx + 34, y: 196, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "currentColor" },
-          `${d.moves} moves`,
-        ),
-      );
+    svg.appendChild(svgNode("title", undefined, "Room keys and figure positions"));
+    Array.from(rooms).forEach(([name, count], room) => {
+      const x = 70 + room * 140;
+      svg.appendChild(svgNode("text", {
+        x, y: 20, "text-anchor": "middle", "font-size": 15, fill: "currentColor",
+      }, `${"ASDF"[room]} · ${name}`));
+      for (let i = 0; i < count; i += 1) {
+        svg.appendChild(svgNode("circle", {
+          cx: x + ((i % 3) - 1) * 32, cy: 50 + Math.floor(i / 3) * 33,
+          r: 11, fill: "var(--accent)", class: "bar-grow",
+        }));
+      }
     });
-    svg.appendChild(
-      svgNode(
-        "text",
-        { x: 32, y: 214, "font-size": 11, fill: "var(--text-secondary)" },
-        "Blue: Spatial+Verb+Vantage+Harmonic bits | Green: + 3-tier Cadence bits (verified via pazzle_core.wasm)",
-      ),
-    );
-    entropySlot.replaceChildren(svg);
+    roomSlot.replaceChildren(svg);
   }
 
   // 3. Interactive Exponential Backoff Curve Chart
@@ -256,7 +206,7 @@
   const policies = {
     enterprise: { grace: 3, base: 2000, mult: 2, cap: 86400000, label: "Enterprise Standard (cap 24h, reset 24h)" },
     strict: { grace: 2, base: 5000, mult: 3, cap: 86400000, label: "High Assurance (cap 24h, reset 48h)" },
-    interactive: { grace: 2, base: 2000, mult: 2, cap: 32000, label: "Interactive Demo (cap 32s, reset 20s)" },
+    interactive: { grace: 2, base: 2000, mult: 2, cap: 32000, label: "Interactive Demo Window (cap 32s, reset 20s)" },
   };
 
   function calcDelay(p, f) {
@@ -285,11 +235,16 @@
       "aria-label": `Exponential backoff delay curve for ${p.label}`,
     });
     svg.appendChild(svgNode("title", undefined, `Lockout Delay Schedule — ${p.label}`));
+    const summary = document.getElementById("policy-summary");
+    if (summary) {
+      summary.textContent = `${p.label}: no delay for the first ${p.grace} failures. ` +
+        `The next delay is ${fmtDelay(p.base)}. Each further failure multiplies it by ${p.mult} up to the cap.`;
+    }
     const maxLog = Math.log10(p.cap);
     for (let f = 1; f <= 12; f += 1) {
       const ms = calcDelay(p, f);
-      const ratio = ms === 0 ? 0.05 : Math.min(1, Math.log10(ms) / maxLog);
-      const h = Math.max(8, Math.round(ratio * 130));
+      const ratio = ms === 0 ? 0 : Math.min(1, Math.log10(ms) / maxLog);
+      const h = ms === 0 ? 0 : Math.round(ratio * 130);
       const x = 22 + (f - 1) * 60;
       const y = 160 - h;
       svg.appendChild(

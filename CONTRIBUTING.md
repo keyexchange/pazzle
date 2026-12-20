@@ -1,4 +1,4 @@
-# Contributing to Pazzle (`v1.0.0`)
+# Contributing to Pazzle (`v1.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 

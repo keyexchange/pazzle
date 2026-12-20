@@ -190,7 +190,7 @@ fn test_exponential_backoff_and_auto_reset() {
 
 #[test]
 fn test_wasm_abi_roundtrip() {
-    assert_eq!(pazzle_version_packed(), 0x00010000);
+    assert_eq!(pazzle_version_packed(), 0x00010100);
     assert_eq!(pazzle_states_per_move(), 4_608);
     assert!((pazzle_combinatorial_bits(8, 0) - 99.9443).abs() < 0.01);
 

@@ -1,7 +1,7 @@
 import {
   CADENCE_LABELS,
   HARMONIC_LABELS,
-  SCENE_CATALOG,
+  ROOMS, PLACES,
   SECTOR_LABELS,
   VERB_LABELS,
   getSceneById,
@@ -12,126 +12,8 @@ import type {
   LockoutStateInfo,
   PublicAccountInfo,
 } from "../types.ts";
-import type { MoveTuple, PazzleWasmEngine, WasmEntropyEvaluation } from "../wasm/loader.ts";
+import type { MoveTuple, PazzleWasmEngine } from "../wasm/loader.ts";
 import { el, formatDurationMs, formatScientificLog10, svgEl } from "./dom.ts";
-
-export function strengthPolarity(tier: string): "ok" | "warn" | "error" {
-  if (tier === "maximum" || tier === "strong") {
-    return "ok";
-  }
-  if (tier === "good" || tier === "fair") {
-    return "warn";
-  }
-  return "error";
-}
-
-export function renderEntropyPanel(
-  evaluation: WasmEntropyEvaluation | null,
-  minRequiredBits: number,
-  moveCount: number,
-): HTMLElement {
-  const wrap = el("div", { class: "entropy-panel" });
-  if (!evaluation) {
-    wrap.appendChild(
-      el(
-        "p",
-        { class: "card-subtitle" },
-        moveCount === 0
-          ? "Play at least 6 moves in the 3D scene to compute live Rust/WASM entropy and password equivalency."
-          : `Recorded ${moveCount} of 6 minimum moves. Add ${6 - moveCount} more move(s) to evaluate security strength.`,
-      ),
-    );
-    return wrap;
-  }
-
-  const polarity =
-    evaluation.effectiveMinBits >= minRequiredBits
-      ? strengthPolarity(evaluation.strengthTier)
-      : "error";
-
-  const grid = el(
-    "div",
-    { class: "metrics-grid" },
-    el(
-      "div",
-      { class: "metric-box" },
-      el("span", { class: "metric-label" }, "Effective min-entropy"),
-      el(
-        "span",
-        { class: "metric-value tabular", "data-polarity": polarity },
-        `${evaluation.effectiveMinBits.toFixed(1)} bits (${evaluation.strengthTier})`,
-      ),
-    ),
-    el(
-      "div",
-      { class: "metric-box" },
-      el("span", { class: "metric-label" }, "Combinatorial ceiling"),
-      el(
-        "span",
-        { class: "metric-value tabular" },
-        `${evaluation.combinatorialBits.toFixed(1)} bits (${formatScientificLog10(evaluation.spaceLog10)})`,
-      ),
-    ),
-    el(
-      "div",
-      { class: "metric-box" },
-      el("span", { class: "metric-label" }, "Equivalent random ASCII password"),
-      el(
-        "span",
-        { class: "metric-value tabular" },
-        `${evaluation.equivAscii95Len.toFixed(1)} chars (95-sym)`,
-      ),
-    ),
-    el(
-      "div",
-      { class: "metric-box" },
-      el("span", { class: "metric-label" }, "100-year online breach risk"),
-      el(
-        "span",
-        {
-          class: "metric-value tabular",
-          "data-polarity": evaluation.onlineBreachProb100y < 1e-12 ? "ok" : "warn",
-        },
-        evaluation.onlineBreachProb100y.toExponential(2),
-      ),
-    ),
-  );
-
-  wrap.appendChild(grid);
-
-  const tips: string[] = [];
-  if (evaluation.uniqueSectors < 2) {
-    tips.push("Orbit the camera to at least 2 vantage sectors.");
-  }
-  if (evaluation.uniqueVerbs < 2) {
-    tips.push("Mix in Hold, Double-Tap, or Orbit verbs.");
-  }
-  if (evaluation.uniqueHarmonics < 2) {
-    tips.push("Switch harmonic tiers (Echo, Prism, or Nova) mid-sequence.");
-  }
-
-  if (evaluation.effectiveMinBits < minRequiredBits) {
-    const suffix = tips.length > 0 ? ` ${tips.join(" ")}` : " Add more moves to raise effective entropy.";
-    wrap.appendChild(
-      el(
-        "div",
-        { class: "banner", "data-kind": "error" },
-        `Below ${minRequiredBits}-bit policy minimum (${evaluation.effectiveMinBits.toFixed(1)} effective bits).${suffix}`,
-      ),
-    );
-  } else if (tips.length > 0) {
-    wrap.appendChild(el("div", { class: "banner", "data-kind": "warn" }, tips.join(" ")));
-  } else {
-    wrap.appendChild(
-      el(
-        "div",
-        { class: "banner", "data-kind": "ok" },
-        `Meets ${minRequiredBits}-bit policy with ${evaluation.uniqueNodes} unique nodes, ${evaluation.uniqueVerbs} gestures, and ${evaluation.uniqueSectors} vantage sectors.`,
-      ),
-    );
-  }
-  return wrap;
-}
 
 export function renderMoveList(sceneId: number, moves: readonly MoveTuple[], useCadence: boolean): HTMLElement {
   const scene = getSceneById(sceneId);
@@ -140,8 +22,16 @@ export function renderMoveList(sceneId: number, moves: readonly MoveTuple[], use
     ul.appendChild(el("li", { class: "move-item" }, "No moves recorded yet."));
     return ul;
   }
+  // Pair neighboring loci into short scenes. Never use this during verification.
+  const images = ['taps', 'knocks twice on', 'hugs', 'spins right around', 'spins left around', 'sings to'];
+  const lights = ['blue', 'violet', 'amber', 'green'];
   moves.forEach((m, idx) => {
     const nodeName = scene.nodes[m.node]?.name ?? `Node ${m.node + 1}`;
+    if (idx % 2 === 0 && idx + 1 < moves.length) {
+      const next = moves[idx + 1]!;
+      const partner = scene.nodes[next.node]?.name ?? 'the next figure';
+      ul.append(el('li', {class:'pair'}, `Picture ${nodeName} in ${lights[m.harmonic]} light. It ${images[next.verb] ?? 'visits'} ${partner}.`));
+    }
     const verbName = VERB_LABELS[m.verb]?.name ?? "Tap";
     const sectorName = SECTOR_LABELS[m.sector] ?? "North · Low";
     const harmonicName = HARMONIC_LABELS[m.harmonic]?.name ?? "Pure";
@@ -151,7 +41,8 @@ export function renderMoveList(sceneId: number, moves: readonly MoveTuple[], use
       el(
         "li",
         { class: "move-item tabular" },
-        el("strong", undefined, `#${idx + 1} ${nodeName}`),
+        el('img',{src:`/palace/portraits/${m.node}.webp`,alt:''}),
+        el("strong", undefined, `${idx + 1}. ${ROOMS[Math.floor(m.node / 6)]} · ${PLACES[m.node % 6]} · ${nodeName}`),
         el("span", undefined, `${verbName} · ${sectorName} · ${harmonicName}${cadenceSuffix}`),
       ),
     );
@@ -199,12 +90,12 @@ export function renderMathLab(
   onParamsChange: (nextMoves: number, nextCadence: boolean, nextPolicyId: string) => void,
 ): HTMLElement {
   const card = el("section", { class: "card", "aria-label": "Security mathematics lab" });
-  card.appendChild(el("h2", { class: "card-title" }, "Combinatorial & Lockout Proof Lab"));
+  card.appendChild(el("h2", { class: "card-title" }, "Combinatorial model and retry delays"));
   card.appendChild(
     el(
       "p",
       { class: "card-subtitle" },
-      "All values below execute live in the compiled Rust WebAssembly module.",
+      "These are theoretical counts assuming independent choices. Human recall, timing limits and repeated patterns can reduce the possibilities. The retry simulation is illustrative, not a security guarantee.",
     ),
   );
 
@@ -232,7 +123,7 @@ export function renderMathLab(
     el(
       "div",
       { class: "field" },
-      el("label", { for: "lab-moves" }, `Sequence length: ${moveCount} moves (~${(moveCount * 0.85).toFixed(1)}s to play)`),
+      el("label", { for: "lab-moves" }, `Sequence length: ${moveCount} moves`),
       moveSlider,
     ),
   );
@@ -270,25 +161,25 @@ export function renderMathLab(
       el(
         "div",
         { class: "metric-box" },
-        el("span", { class: "metric-label" }, "Total search space"),
+        el("span", { class: "metric-label" }, "Unrestricted combinations"),
         el("span", { class: "metric-value tabular" }, `${combBits.toFixed(2)} bits (${formatScientificLog10(spaceLog10)})`),
       ),
       el(
         "div",
         { class: "metric-box" },
-        el("span", { class: "metric-label" }, "Equivalent random password"),
+        el("span", { class: "metric-label" }, "Same size of alphabet space"),
         el("span", { class: "metric-value tabular" }, `${ascii95.toFixed(1)} ASCII / ${alnum62.toFixed(1)} Alnum / ${pin10.toFixed(0)} PIN`),
       ),
       el(
         "div",
         { class: "metric-box" },
-        el("span", { class: "metric-label" }, "100-year online cap (burst+reset)"),
-        el("span", { class: "metric-value tabular" }, `${max100y.toLocaleString()} max attempts`),
+        el("span", { class: "metric-label" }, "100-year retry simulation"),
+        el("span", { class: "metric-value tabular" }, `${max100y.toLocaleString()} simulated attempts`),
       ),
       el(
         "div",
         { class: "metric-box" },
-        el("span", { class: "metric-label" }, "100-year online guess probability"),
+        el("span", { class: "metric-label" }, "Uniform model only: attempts / space"),
         el(
           "span",
           {
@@ -388,7 +279,7 @@ export function renderVaultPanel(
         el(
           "p",
           { class: "card-subtitle" },
-          `Organization: ${account.tenantId} · Enrolled world: ${scene.title} · ${account.moveCount} moves (${account.effectiveBits.toFixed(1)} effective bits)`,
+          `Organization: ${account.tenantId} · Enrolled world: ${scene.title} · ${account.moveCount} moves · ${account.effectiveBits.toFixed(1)} policy points`,
         ),
       ),
     ),
@@ -451,24 +342,3 @@ export function renderVaultPanel(
   return card;
 }
 
-export function renderSceneStrip(
-  selectedSceneId: number,
-  onSelect: (sceneId: number) => void,
-): HTMLElement {
-  const strip = el("div", { class: "scene-strip", role: "group", "aria-label": "Choose 3D scene" });
-  for (const sc of SCENE_CATALOG) {
-    const btn = el(
-      "button",
-      {
-        type: "button",
-        class: "scene-pill",
-        "aria-pressed": sc.id === selectedSceneId ? "true" : "false",
-      },
-      el("span", { class: "scene-pill-name" }, sc.title),
-      el("span", { class: "scene-pill-desc" }, sc.subtitle),
-    );
-    btn.addEventListener("click", () => onSelect(sc.id));
-    strip.appendChild(btn);
-  }
-  return strip;
-}

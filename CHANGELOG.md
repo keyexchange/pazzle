@@ -1,14 +1,24 @@
 # Changelog
 
-All notable changes to Pazzle are documented here following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and SemVer 2.0.0.
+**PROTOTYPE only · Author: Prof Ash**
+
+## [1.1.0] - 2026-12-20
+
+### Added
+
+- Four persistent rooms with six named figures each, keyboard controls, a portrait fallback for unavailable 3D and a [former landmark lookup](docs/user-guide.md#find-an-original-landmark) for all six worlds.
+- Untimed study and route review, followed by timed recall. Practice compares moves locally without submitting the route or using a sign-in attempt.
+- Gesture-specific motions and harmonic rings give visual feedback. Reduced motion keeps the figures still. A rhythm check catches routes whose shortest possible pauses exceed ten seconds.
+
+### Changed
+
+- The memory palace uses the existing world and landmark numbers. New names and room switches do not add fields to a saved move.
+- Create key now checks recall before opening the account form. Sign in goes straight to timed entry.
+- The guides distinguish the ten-second input rule from measured user performance. No Pazzle user study or production security assessment is reported.
 
 ## [1.0.0] - 2026-12-20
 
 ### Added
 
-- Six interactive procedural 3D WebGL2 worlds (`Celestial Orrery`, `Kyoto Lantern Courtyard`, `Clockwork Prism Vault`, `Bioluminescent Reef Trench`, `Northern Lights Ridge`, `Botanical Glasshouse`), each with 24 sculpted landmarks, orbital camera quantization, 3D move trail, and keyboard navigation.
-- Pure-Rust WebAssembly core (`crates/pazzle-core`, compiled to `public/wasm/pazzle_core.wasm`) implementing FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, constant-time equality, sequence canonicalization, human-bias-adjusted effective min-entropy, and exponential backoff lockout math.
-- Node.js verification server (`server/`) backed by `node:sqlite` WAL persistence, Argon2id (`64 MiB`, `3 passes`) credential hashing, AES-256-GCM encrypted metadata, single-use challenge nonces, HttpOnly session cookies, CSRF double-submit verification, per-IP rate limiting, and audit logging.
-- Built-in retry lockout with exponential backoff and automatic quiet-window reset across three policy profiles (`Enterprise Standard`, `High Assurance`, `Interactive Demo Window`).
-- Light and dark mode themes, WCAG 2.2 AA accessibility controls, `prefers-reduced-motion` support, custom brand logo, favicons, web manifest, mascot, and avatars.
-- Formal mathematical proof, threat model, three ADRs, complete Markdown documentation suite, and strict-CSP interactive HTML documentation site under `docs/site/`.
+- Initial prototype with six 3D worlds, 24 landmarks per world, gestures, harmonics, camera sectors and optional rhythm.
+- Shared Rust/WebAssembly core, local Node.js verifier, SQLite storage, retry policies, account controls and interactive documentation.

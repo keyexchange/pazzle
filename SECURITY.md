@@ -1,14 +1,16 @@
-# Security Policy (`v1.0.0`)
+# Security Policy (`v1.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
+
+**PROTOTYPE only.** Use disposable local accounts. Neither story recall nor the policy score establishes identity, phishing resistance or a minimum level of security.
 
 ## Supported Versions
 
 | Version | Supported |
 |---|---|
-| `1.0.x` | Yes |
+| `1.1.x` | Yes |
 
-## Cryptographic & Web Security Guarantees
+## Prototype controls
 
 - **Passwordless Spatial Commitments:** Canonicalized deterministically in Rust/WebAssembly (`crates/pazzle-core`, zero unsafe blocks, zero third-party Rust crates) and bound to `tenant_id || username || scene_id || flags || moves` via domain-separated SHA-256.
 - **Memory-Hard Credential Storage:** Every commitment is HMAC-SHA256 peppered (`PAZZLE_PEPPER_KEY`) and hashed with Argon2id (`64 MiB` memory, `3` passes, `1` lane, `256-bit` unique CSPRNG salt).

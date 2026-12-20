@@ -1,63 +1,38 @@
-# Pazzle Architecture (`v1.0.0`)
+# Pazzle architecture · v1.1.0
 
-**Author:** Prof Ash (`ash@keyexchange.org`)
+**PROTOTYPE only · Author: Prof Ash**
 
-## System Overview
-
-Pazzle uses a three-layer architecture designed so the client and verification server execute identical canonicalization, entropy math, and lockout rules via a shared Rust WebAssembly core.
+The browser separates learning a story from submitting a key. The same room layout serves every world. Practice ends at a local comparison. Only a submitted account form sends the replay to the verifier in these flows.
 
 ```mermaid
 flowchart LR
-    User["User (Mouse / Touch / Keyboard)"] --> SPA["Vanilla TypeScript SPA + Three.js WebGL2"]
-    SPA --> WasmClient["Rust/WASM Core (pazzle_core.wasm)"]
-    SPA -->|"HTTPS/HTTP + CSRF + HttpOnly Cookie"| Server["Node.js Verifier & BFF (127.0.0.1)"]
-    Server --> WasmServer["Rust/WASM Core (pazzle_core.wasm)"]
-    Server --> Crypto["Argon2id + HMAC Pepper + AES-256-GCM"]
-    Crypto --> SQLite["SQLite WAL Store (pazzle.sqlite)"]
+    Study["Untimed study"] --> Recall["Timed recall"]
+    Recall --> Compare["Compare in browser"]
+    Compare --> Practice["Practice result"]
+    Compare --> Save["Create key form after match"]
+    SignIn["Timed sign-in"] --> Form["Sign-in form"]
+    Form --> Server["Node verifier"]
+    Save --> Server
+    Server --> Store["Local SQLite"]
 ```
 
-## Layer Breakdown & Component Status
+## Component boundaries
 
-| Layer | Module | Responsibility | Status |
-|---|---|---|---|
-| **3D Client** | `src/scenes/catalog.ts`, `src/scenes/engine.ts` | Six procedural WebGL2 scenes (24 landmarks each), orbital camera, raycasting, 3D move trail, keyboard navigation, reduced-motion guard | `IMPLEMENTED` |
-| **Sequence Capture** | `src/core/sequenceRecorder.ts` | 10-second capture window, move bounds, cadence bucketing, undo/reset | `IMPLEMENTED` |
-| **Rust/WASM Core** | `crates/pazzle-core/` | Zero-dependency, `#![deny(unsafe_code)]` canonicalizer, SHA-256, HMAC-SHA256, constant-time compare, bias-adjusted entropy, lockout state machine | `IMPLEMENTED` |
-| **API & Auth BFF** | `server/app.ts`, `server/authService.ts` | Strict CSP, security headers, CSRF double-submit verification, per-IP rate limiting, challenge nonces, HttpOnly sessions, RBAC/ownership checks | `IMPLEMENTED` |
-| **Crypto & Persistence** | `server/crypto.ts`, `server/db.ts`, `server/lockout.ts` | `node:sqlite` WAL storage, parameterized queries, Argon2id (`64 MiB, t=3`), AES-256-GCM encrypted metadata, durable lockout + auto-reset | `IMPLEMENTED` |
-| **Interactive Docs** | `docs/site/` | Standalone strict-CSP HTML SPA with TL;DR, expand/collapse all, instant search, animated SVG charts, and technical drill-down | `IMPLEMENTED` |
+| Component | Responsibility | Status |
+|---|---|---|
+| Catalog and stage | Six world IDs share four rooms with six figures each. Three.js draws figures; named buttons accept moves even if 3D initialization fails. | PROTOTYPE |
+| Recorder | Collects 6–16 moves for submission. Study is untimed. Recall and sign-in limit the first-to-last move interval to ten seconds. | PROTOTYPE |
+| Rehearsal | Checks world, rhythm setting, length and ordered move fields. A mismatch resets recall without a server attempt. | PROTOTYPE |
+| Rust/WebAssembly | Supplies cadence grouping, sequence validation and canonical encoding to the browser and server. | PROTOTYPE |
+| Node and SQLite | Handle account creation, challenges, verification, retry state, sessions and audit records. | PROTOTYPE |
+| Documentation | Static HTML, CSS and JavaScript served under `/docs/` independently of the app bundle. | PROTOTYPE |
 
-## Authentication Sequence
+## Stable spatial cues
 
-```mermaid
-sequenceDiagram
-    participant C as Browser SPA + WASM
-    participant S as Node.js Verifier + WASM
-    participant D as SQLite Store
+A node number from 0 through 23 selects a room by integer division by six and a slot by remainder. Slots run left to right across the back row, then the front row. Switching rooms changes only which figures are available. Switching worlds clears the route. The [name lookup](user-guide.md#find-an-original-landmark) links each old label to a figure without rewriting saved records.
 
-    C->>S: GET /api/csrf
-    S-->>C: CSRF cookie + token
-    C->>S: POST /api/challenge (tenantId, username)
-    S->>D: Store 256-bit single-use nonce (60s TTL) & evaluate auto-reset
-    S-->>C: challengeNonce + lockout status (no scene hint)
-    Note over C: User selects secret 3D world & plays 6-16 moves in <=10s
-    C->>S: POST /api/verify (challengeNonce, sequence, X-CSRF-Token)
-    S->>D: Atomically consume challenge nonce
-    S->>S: Canonicalize in pazzle_core.wasm -> HMAC pepper -> Argon2id verify
-    alt Valid Sequence
-        S->>D: Reset lockout counters, store SHA-256(sessionToken), log AUTH_SUCCESS
-        S-->>C: 200 OK + HttpOnly session cookie + rotated CSRF token
-    else Invalid Sequence
-        S->>D: Apply exponential backoff delay, log AUTH_FAIL / LOCKOUT_TRIGGERED
-        S-->>C: 401 or 429 + lockout remainingMs & autoResetAtMs
-    end
-```
+## What a match means
 
-## Persistence Data Dictionary
+The browser compares node, gesture, harmonic and view for each move. With rhythm enabled it also compares cadence groups after the first move. Neither screen position nor exact duration participates in this comparison. The recorder checks timing separately; client-supplied duration is not independent proof of human performance.
 
-| Table | Purpose | Sensitive Columns Protected | Status |
-|---|---|---|---|
-| `accounts` | Enrolled user identities, Argon2id verifiers, lockout state | `verifier_hash_hex` (Argon2id of peppered commitment), `metadata_enc` (AES-256-GCM) | `IMPLEMENTED` |
-| `challenges` | Single-use 256-bit anti-replay authentication nonces | `nonce_hex` (60s TTL, atomic single consumption) | `IMPLEMENTED` |
-| `sessions` | Bounded 30-minute authenticated sessions | `token_hash_hex` (SHA-256 only; raw session token never stored) | `IMPLEMENTED` |
-| `audit_events` | Immutable security event trail per account | Zero raw sequences, tokens, or secrets logged | `IMPLEMENTED` |
+Create key submits the timed replay after a match and a policy check. Sign in skips study, requests a challenge after form submission and sends the replay for verification unless sign-in is paused. The startup policy and session requests do not include a practice route. See the [API reference](api-reference.md) and [threat model](threat-model.md) for the server boundary.

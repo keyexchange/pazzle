@@ -1,6 +1,6 @@
 .PHONY: rust-image build-wasm test-rust check-rust build test coverage serve clean
 
-RUST_IMAGE := localhost/pazzle-rust-wasm:1.0.0
+RUST_IMAGE := localhost/pazzle-rust-wasm:1.1.0
 
 rust-image:
 	podman build -t $(RUST_IMAGE) -f containers/Containerfile.rust .

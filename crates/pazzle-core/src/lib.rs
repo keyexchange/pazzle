@@ -32,8 +32,8 @@ thread_local! {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn pazzle_version_packed() -> u32 {
-    // Major=1, Minor=0, Patch=0 -> 0x00010000
-    (1 << 16) | (0 << 8) | 0
+    // Major=1, Minor=1, Patch=0 -> 0x00010100
+    (1 << 16) | (1 << 8)
 }
 
 #[allow(unsafe_code)]

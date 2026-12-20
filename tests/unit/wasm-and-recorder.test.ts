@@ -163,3 +163,21 @@ describe("Scene catalog and formatting utilities", () => {
     expect(formatScientificLog10(Number.NaN)).toBe("0");
   });
 });
+
+it('times first to last action and restores the previous cadence origin on undo', () => {
+  let ms = 0;
+  const rec = new SequenceRecorder(wasm, 0, true, () => ms);
+  const move = {node: 0, verb: 1, harmonic: 1, sector: 0};
+  rec.recordMove(move);
+  ms = 900;
+  rec.recordMove(move);
+  rec.undoLast();
+  ms = 1450;
+  expect(rec.recordMove(move).state.moves[1]?.cadence).toBe(2);
+  ms = 10_000;
+  expect(rec.recordMove(move).accepted).toBe(true);
+  ms = 10_001;
+  expect(rec.recordMove(move).accepted).toBe(false);
+  ms = 90_000;
+  expect(rec.toPayload().durationMs).toBe(10_000);
+});

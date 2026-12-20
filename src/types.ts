@@ -62,4 +62,4 @@ export interface SequencePayload {
 
 export type PublicEntropySummary = Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
 
-export type AppTab = "enroll" | "signin" | "lab" | "vault";
+export type AppTab = "enroll" | "signin" | "practice" | "lab" | "vault";

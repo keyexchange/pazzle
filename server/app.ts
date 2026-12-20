@@ -25,6 +25,7 @@ const MIME_TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json; charset=utf-8",
@@ -101,16 +102,16 @@ function formatCookie(
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
-  let total = 0;
+  let bodyBytes = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
-    total += buf.length;
-    if (total > MAX_BODY_BYTES) {
+    bodyBytes += buf.length;
+    if (bodyBytes > MAX_BODY_BYTES) {
       throw new ServiceError(413, "PAYLOAD_TOO_LARGE", "Request body exceeds 64 KB limit.");
     }
     chunks.push(buf);
   }
-  if (total === 0) {
+  if (bodyBytes === 0) {
     return {};
   }
   try {
@@ -240,7 +241,7 @@ export function createRequestHandler(options: AppOptions) {
       if (pathname === "/api/health" && method === "GET") {
         sendJson(res, 200, {
           status: "ok",
-          version: "1.0.0",
+          version: "1.1.0",
           wasmCoreVersion: options.wasm.versionString(),
           statesPerMove: options.wasm.statesPerMove(),
           accountsEnrolled: options.store.countAccounts(),

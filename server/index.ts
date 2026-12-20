@@ -46,7 +46,7 @@ async function start(): Promise<void> {
   });
 
   server.listen(port, host, () => {
-    console.log(`Pazzle server v1.0.0 listening on http://${host}:${port} (WASM ${wasm.versionString()})`);
+    console.log(`Pazzle server v1.1.0 listening on http://${host}:${port} (WASM ${wasm.versionString()})`);
   });
 
   const shutdown = (): void => {

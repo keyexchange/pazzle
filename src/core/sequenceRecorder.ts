@@ -29,6 +29,8 @@ export class SequenceRecorder {
   private lastMoveAtMs: number | null = null;
   private moves: MoveTuple[] = [];
   private expired = false;
+  private times: number[] = [];
+  private study = false;
   private readonly wasm: PazzleWasmEngine;
   private readonly now: () => number;
 
@@ -37,6 +39,11 @@ export class SequenceRecorder {
     this.sceneId = initialSceneId;
     this.useCadence = useCadence;
     this.now = now;
+  }
+
+  setStudy(enabled: boolean): void {
+    this.study = enabled;
+    this.reset();
   }
 
   setScene(sceneId: number): RecorderState {
@@ -53,6 +60,7 @@ export class SequenceRecorder {
     this.startedAtMs = null;
     this.lastMoveAtMs = null;
     this.moves = [];
+    this.times = [];
     this.expired = false;
     return this.snapshot();
   }
@@ -62,6 +70,8 @@ export class SequenceRecorder {
       return this.snapshot();
     }
     this.moves.pop();
+    this.times.pop();
+    this.lastMoveAtMs = this.times.at(-1) ?? null;
     if (this.moves.length === 0) {
       this.startedAtMs = null;
       this.lastMoveAtMs = null;
@@ -92,7 +102,7 @@ export class SequenceRecorder {
       this.startedAtMs = currentMs;
     }
     const elapsed = currentMs - this.startedAtMs;
-    if (elapsed > MAX_SEQUENCE_DURATION_MS) {
+    if (!this.study && elapsed > MAX_SEQUENCE_DURATION_MS) {
       this.expired = true;
       return {
         accepted: false,
@@ -105,6 +115,7 @@ export class SequenceRecorder {
     const delta = this.lastMoveAtMs === null ? 0 : Math.max(0, currentMs - this.lastMoveAtMs);
     const cadence = this.moves.length === 0 ? 0 : this.wasm.quantizeCadenceMs(delta);
     this.lastMoveAtMs = currentMs;
+    this.times.push(currentMs);
 
     this.moves.push({
       node: input.node,
@@ -142,19 +153,20 @@ export class SequenceRecorder {
     return res.ok ? res : null;
   }
 
-  toPayload(atMs = this.now()): SequencePayload {
-    const durationMs = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
+  toPayload(): SequencePayload {
+    // Time the performance, not the time spent reading the review panel.
+    const durationMs = this.startedAtMs === null ? 0 : Math.max(0, this.lastMoveAtMs! - this.startedAtMs);
     return {
       sceneId: this.sceneId,
       useCadence: this.useCadence,
-      durationMs: Math.min(MAX_SEQUENCE_DURATION_MS, durationMs),
+      durationMs,
       moves: this.moves.map((m) => ({ ...m })),
     };
   }
 
   snapshot(atMs = this.now()): RecorderState {
     const elapsedMs = this.startedAtMs === null ? 0 : Math.max(0, atMs - this.startedAtMs);
-    const expired = this.expired || (this.startedAtMs !== null && elapsedMs > MAX_SEQUENCE_DURATION_MS);
+    const expired = this.expired || !this.study && (this.startedAtMs !== null && elapsedMs > MAX_SEQUENCE_DURATION_MS);
     return {
       sceneId: this.sceneId,
       useCadence: this.useCadence,

@@ -1,4 +1,6 @@
-# API & Protocol Reference (`v1.0.0`)
+# API & Protocol Reference (`v1.1.0`)
+
+**PROTOTYPE only.** Practice and local recall add no endpoints. A successful recall is not an authenticated session.
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -12,15 +14,7 @@ Every state-changing endpoint (`POST`, `DELETE`) requires a matching CSRF cookie
 
 Returns live service health, SemVer version, loaded WASM core version, states per move, and enrolled account count.
 
-```json
-{
-  "status": "ok",
-  "version": "1.0.0",
-  "wasmCoreVersion": "1.0.0",
-  "statesPerMove": 4608,
-  "accountsEnrolled": 1
-}
-```
+The account count comes from the current database.
 
 ### `GET /api/csrf`
 
@@ -28,34 +22,17 @@ Issues a 256-bit cryptographically random CSRF cookie and returns `{ "csrfToken"
 
 ### `GET /api/policies`
 
-Returns the configured exponential backoff and minimum entropy policies (`enterprise`, `strict`, `interactive`).
+Returns the configured exponential backoff and minimum score policies (`enterprise`, `strict`, `interactive`).
 
 ### `POST /api/analyze`
 
-Evaluates a candidate sequence in `pazzle_core.wasm` without storing anything. Returns entropy breakdown, password equivalencies, `meetsPolicy`, and `maxAttempts100y`.
+Evaluates a candidate sequence in `pazzle_core.wasm` without storing anything. Returns model outputs including `meetsPolicy`. Fields named for entropy and probability are heuristic or illustrative, not empirical risk measurements.
 
 ### `POST /api/enroll`
 
 Creates a new account with a peppered Argon2id verifier (`64 MiB`, `3 passes`) and AES-256-GCM encrypted metadata, returning `201 Created` plus `HttpOnly; SameSite=Strict` session cookie and rotated CSRF token.
 
-**Request:**
-
-```json
-{
-  "tenantId": "acme-corp",
-  "username": "alice.chen",
-  "displayName": "Alice Chen",
-  "lockoutProfile": "enterprise",
-  "sequence": {
-    "sceneId": 0,
-    "useCadence": false,
-    "durationMs": 6800,
-    "moves": [
-      { "node": 0, "verb": 0, "sector": 0, "harmonic": 0, "cadence": 0 }
-    ]
-  }
-}
-```
+**Request:** `tenantId`, `username`, optional `displayName`, `lockoutProfile` and `sequence`. A sequence contains the original numeric `sceneId`, `useCadence`, `durationMs` and 6–16 ordered `moves`. Each move encodes `node`, `verb`, `sector`, `harmonic` and `cadence`. The room is implicit in the node; names, stories and portraits are not sent.
 
 **Error Codes:** `400 INVALID_*`, `403 CSRF_INVALID`, `409 ACCOUNT_EXISTS`, `422 WEAK_SEQUENCE`.
 
@@ -76,7 +53,7 @@ Returns `{ authenticated, account, auditEvents }` for the active `HttpOnly` sess
 
 ### `POST /api/account/rotate`
 
-Authenticated user verifies their current 3D sequence and replaces it with a new sequence meeting policy minimum entropy.
+Authenticated user verifies their current 3D sequence and replaces it with a new sequence meeting policy minimum score.
 
 ### `POST /api/account/policy`
 

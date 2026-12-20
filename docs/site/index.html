@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     />
-    <title>Pazzle v1.0.0 — Architecture &amp; Mathematical Proof Docs</title>
+    <title>Pazzle v1.1.0 — Memory palace guide</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -16,15 +16,15 @@
       <div class="doc-header-inner">
         <div class="brand-group">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">Pazzle Docs</span>
-          <span class="version-badge">v1.0.0</span>
+          <span class="brand-name">Pazzle v1.1.0</span>
+          <span class="version-badge">Prototype</span>
         </div>
         <div class="search-wrap" role="search">
           <label class="sr-only" for="doc-search">Search documentation</label>
           <input
             id="doc-search"
             type="search"
-            placeholder="Search proofs, API, lockout... (/)"
+            placeholder="Search figures or controls (/)"
             autocomplete="off"
           />
           <span id="search-count" class="search-count" aria-live="polite"></span>
@@ -40,193 +40,297 @@
 
     <main class="doc-main">
       <section id="tldr" class="tldr-card" data-searchable="true">
-        <h1>TL;DR — Pazzle 3D Spatial-Action Authentication</h1>
-        <p class="lead">
-          Pazzle replaces typed text passwords with a short, repeatable sequence of 6 to 16 moves inside one of six
-          procedural 3D WebGL2 worlds—playable in under 10 seconds, canonicalized in Rust/WebAssembly, verified with
-          Argon2id in SQLite, and defended by exponential backoff lockout with quiet-window auto-reset.
-        </p>
+        <h1>TL;DR: Walk your memory palace</h1>
+        <p class="lead">Try <strong>Practice</strong> first. Choose a world, make up a story and retrace it from memory. Practice checks your route in this browser without saving a key or using a sign-in attempt.</p>
         <div class="kpi-row">
-          <div class="kpi-card">
-            <span class="kpi-label">Discrete states per move</span>
-            <strong class="kpi-value tabular">4,608</strong>
-            <span class="kpi-note">24 landmarks × 6 verbs × 8 sectors × 4 harmonics</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">8-move sequence (~6.8 s)</span>
-            <strong class="kpi-value tabular">99.94 bits</strong>
-            <span class="kpi-note">15.2-char random ASCII-95 equivalent (111.0 bits + cadence)</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">10-move sequence (~8.5 s)</span>
-            <strong class="kpi-value tabular">124.28 bits</strong>
-            <span class="kpi-note">18.9-char ASCII-95 equivalent (138.5 bits + cadence)</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">100-year online breach risk</span>
-            <strong class="kpi-value tabular">&le; 4.63 &times; 10<sup>-13</sup></strong>
-            <span class="kpi-note">Enterprise 60-bit floor under optimal burst-and-reset</span>
-          </div>
+          <div class="kpi-card"><strong class="kpi-value">Explore</strong><span class="kpi-note">Four rooms with six fixed places each</span></div>
+          <div class="kpi-card"><strong class="kpi-value">Choose</strong><span class="kpi-note">Choose a figure once per move.</span></div>
+          <div class="kpi-card"><strong class="kpi-value">Study</strong><span class="kpi-note">Review your story without a timer.</span></div>
+          <div class="kpi-card"><strong class="kpi-value">Recall</strong><span class="kpi-note">Repeat your story against the clock.</span></div>
         </div>
+        <p>Study a route of 6–16 moves, then replay it within 10 seconds from the first move to the last. You can revisit figures.</p>
+        <p>Use disposable test accounts only. Someone watching can see your choices. This prototype has no measured benefit for recall or sign-in speed.</p>
+        <nav aria-label="Guide"><a href="#play">Controls</a> · <a href="#places">Former landmarks</a> · <a href="#drill-down">Technical details</a></nav>
       </section>
-
-      <p id="search-empty" class="empty-state" role="status" hidden>
-        No matching sections. Clear the search box to show all guides.
-      </p>
-
-      <section class="guide-section" aria-label="Core architecture and mathematical proof">
+      <p id="search-empty" class="empty-state" role="status" hidden>No matching sections. Try a figure or room name.</p>
+      <section id="play" class="guide-section" aria-label="How to play">
         <details class="doc-panel" open data-searchable="true">
-          <summary>1. System Architecture &amp; Live Data Flow</summary>
+          <summary>Build a story in familiar places</summary>
           <div class="panel-body">
-            <p>
-              Both the Vanilla TypeScript 3D client and the Node.js verification server load the exact same compiled
-              68.7 kB (67.1 KiB) Rust WebAssembly binary (<code>public/wasm/pazzle_core.wasm</code>). Canonical encoding,
-              human-bias-adjusted min-entropy scoring, and exponential lockout schedules are therefore bit-identical
-              across browser and backend.
-            </p>
+            <p>Picture Pip the Fox picking up the Star Lantern in the Courtyard and carrying it into the Library to find the Mint Dragon. Invent a different story for your own route. Tie each action to a place, then visit the places in order in your imagination.</p>
+            <p>This is the <a href="https://doi.org/10.1177/1747021821993457" rel="noreferrer">method of loci</a>. Twomey and Kroneisen reviewed the technique in 2021. Their research did not test Pazzle.</p>
+            <p>Use the room buttons or A, S, D and F. Each room has a back row of three figures and a front row of three. Switching rooms keeps your moves. Switching worlds or tabs clears them.</p>
+            <div id="room-chart-slot" class="viz-box"></div>
+          </div>
+        </details>
+        <details class="doc-panel" open data-searchable="true">
+          <summary>Choose a move</summary>
+          <div class="panel-body">
+            <p>Set a gesture, harmonic and view. They stay selected until you change them. Only choosing a figure records a move. If 3D is unavailable, use the named figure buttons.</p>
+            <div class="table-scroll">
+              <table><thead><tr><th>Control</th><th>Keys</th><th>Choices in order</th></tr></thead><tbody>
+                <tr><td>Room</td><td>A S D F</td><td>Courtyard, Library, Workshop, Tower</td></tr>
+                <tr><td>Gesture</td><td>1 2 3 4 5 6</td><td>Tap, Double, Hold, Spin right, Spin left, Chord</td></tr>
+                <tr><td>Harmonic</td><td>Z X C V</td><td>Pure, Echo, Prism, Nova</td></tr>
+                <tr><td>View</td><td>Q E W</td><td>Turn left, turn right, change height</td></tr>
+                <tr><td>Figure</td><td>Arrows, Enter</td><td>Move focus, then choose once</td></tr>
+              </tbody></table>
+            </div>
+            <p>Click or tap a figure once, even for Double. For a single move you can also press and hold, right-click to spin right, Alt-click to spin left or Shift-click for Chord.</p>
+          </div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>Study, recall and match the rhythm</summary>
+          <div class="panel-body">
+            <ol>
+              <li>In <strong>Practice</strong> or <strong>Create key</strong>, choose 6–16 moves at your own pace. Use <strong>Review route</strong>, <strong>Undo last move</strong> or <strong>Start over</strong> as needed.</li>
+              <li>Select <strong>Test my memory</strong>. You return to the Courtyard with Tap, Pure and North · Low. You can set up your first choice before starting the timer.</li>
+              <li>Play the same figures, gestures, harmonics and views in the same order within ten seconds of the first move. Select <strong>Check my route</strong>. Submitting afterward is fine if the moves fit the window.</li>
+              <li>A mismatch restarts recall. <strong>Review original story</strong> clears this attempt and shows the route. Close it to retry or select <strong>Start a new story</strong>.</li>
+            </ol>
+            <p>Review pairs neighboring figures in a short scene to help you picture a connection. Use the numbered lines for the exact moves. An unpaired final figure still counts.</p>
+            <p>With <strong>Match the rhythm</strong>, repeat each pause after the first move: brisk (under 0.6 seconds), steady (0.6 to under 1.4 seconds) or measured (1.4 seconds or more). Exact milliseconds do not need to match. Try without rhythm first.</p>
+          </div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>Save a key or sign in</summary>
+          <div class="panel-body">
+            <p>After a match in <strong>Create key</strong>, enter your test organization ID and username, choose a retry policy and select <strong>Save key</strong>. If saving is unavailable, try a longer or more varied route. The score is a policy check, not a security guarantee.</p>
+            <p><strong>Sign in</strong> skips study. Choose the same world and rhythm setting, play the timed route, then enter your account details. If sign-in pauses, follow the countdown. In <strong>Vault</strong> you can change policy, sign out or permanently delete the account.</p>
+          </div>
+        </details>
+      </section>
+      <section id="places" class="guide-section" aria-label="Original landmark lookup">
+        <h2>Find an original landmark</h2>
+        <p>Search for your former landmark or open your world below. Each room lists the back row left to right, then the front row left to right. You can also use <strong>How to play</strong> in Pazzle. The old Double-Tap gesture is now Double. Orbit-CW is Spin right and Orbit-CCW is Spin left.</p>
+        <details class="doc-panel" data-searchable="true">
+          <summary>0 · Celestial Orrery</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Solstice Core</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Equinox Ring</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Meridian Star</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Zenith Spire</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Nadir Pearl</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Ecliptic Gate</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>Luna Prime</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>Crescent Arc</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>Umbra Stone</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>Corona Bell</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Tidal Glass</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Perigee Node</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Brass Sextant</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Copper Dial</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Gilded Astrolabe</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Chrono Gear</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Vernier Arm</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Compass Rose</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>Vega Beacon</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>Lyra Shard</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>Orion Prism</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>Draco Lantern</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Cygnus Lens</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Polaris Crown</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>1 · Kyoto Lantern Courtyard</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Pond Lotus</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Koi Ripple</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Moss Bridge</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Reed Lantern</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Moon Mirror</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Jade Step</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>East Torii</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>South Torii</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>West Torii</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>North Torii</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Cedar Bell</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Incense Bowl</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Amber Paper</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Saffron Glow</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Vermilion Lamp</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Ivory Shade</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Dusk Candle</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Hearth Wick</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>Sakura Crown</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>Blossom Drift</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>Pine Bough</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>Maple Leaf</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Bamboo Flute</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Wind Chime</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>2 · Clockwork Prism Vault</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Quartz Anchor</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Facet One</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Obsidian Key</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Basalt Pillar</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Slate Tumbler</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Granite Seal</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>Gyro North</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>Gyro East</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>Gyro South</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>Gyro West</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Balance Wheel</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Escapement Pin</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Azure Relay</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Cobalt Beam</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Indigo Lens</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Cyan Mirror</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Sapphire Gate</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Teal Coupler</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>Crown Jewel</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>Vault Apex</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>Amber Fuse</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>Copper Coil</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Brass Lock</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Cipher Core</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>3 · Bioluminescent Reef Trench</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Pearl Shell</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Trench Stone</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Kelp Anchor</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Sponge Spire</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Sand Dollar</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Conch Horn</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>Coral Fan</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>Anemone Crown</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>Sea Whip</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>Staghorn Tip</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Brain Reef</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Crimson Polyp</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Moon Jelly</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Lantern Bell</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Drift Ribbon</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Plankton Orb</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Nautilus Coil</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Tide Glass</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>Sunbeam Crest</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>Surface Bubble</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>Azure Current</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>Atoll Arch</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Lagoon Star</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Pelagic Beacon</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>4 · Northern Lights Ridge</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Hearth Brazier</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Ember Cairn</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Timber Torch</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Copper Kettle</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Summit Lantern</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Lodge Lamp</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>Glacier Tooth</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>Frost Pillar</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>Icicle Arch</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>Crystal Drift</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Rime Spire</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Snow Cornice</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Aurora Green</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Aurora Teal</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Aurora Violet</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Polar Arc</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Solar Curtain</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Zenith Ribbon</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>North Cairn</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>East Ridge</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>South Pass</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>West Summit</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Tundra Rune</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Fjord Mirror</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+        <details class="doc-panel" data-searchable="true">
+          <summary>5 · Botanical Glasshouse</summary>
+          <div class="panel-body"><div class="table-scroll"><table>
+            <thead><tr><th>Original landmark</th><th>Room</th><th>Figure</th></tr></thead><tbody>
+              <tr><td>Fern Pedestal</td><td>Courtyard</td><td>Pip the Fox</td></tr>
+              <tr><td>Marble Basin</td><td>Courtyard</td><td>Star Lantern</td></tr>
+              <tr><td>Moss Terrarium</td><td>Courtyard</td><td>Bramble Bear</td></tr>
+              <tr><td>Herb Urn</td><td>Courtyard</td><td>Royal Crown</td></tr>
+              <tr><td>Slate Planter</td><td>Courtyard</td><td>Luna Owl</td></tr>
+              <tr><td>Clover Ring</td><td>Courtyard</td><td>Ruby Potion</td></tr>
+              <tr><td>Gold Orchid</td><td>Library</td><td>Mint Dragon</td></tr>
+              <tr><td>Amber Lily</td><td>Library</td><td>Dawn Sword</td></tr>
+              <tr><td>Velvet Iris</td><td>Library</td><td>Prince Frog</td></tr>
+              <tr><td>Dewdrop Bud</td><td>Library</td><td>Fairy Mushroom</td></tr>
+              <tr><td>Sun Petal</td><td>Library</td><td>Plum Bat</td></tr>
+              <tr><td>Nectar Cup</td><td>Library</td><td>Treasure Chest</td></tr>
+              <tr><td>Iron Rib East</td><td>Workshop</td><td>Clover Bunny</td></tr>
+              <tr><td>Iron Rib West</td><td>Workshop</td><td>Sand Clock</td></tr>
+              <tr><td>Glass Louver</td><td>Workshop</td><td>Velvet Cat</td></tr>
+              <tr><td>Brass Finial</td><td>Workshop</td><td>Golden Harp</td></tr>
+              <tr><td>Crystal Chime</td><td>Workshop</td><td>Cloud Unicorn</td></tr>
+              <tr><td>Dew Prism</td><td>Workshop</td><td>Wish Key</td></tr>
+              <tr><td>Canopy Crown</td><td>Tower</td><td>Blue Whale</td></tr>
+              <tr><td>Pollen Lantern</td><td>Tower</td><td>Rose Teapot</td></tr>
+              <tr><td>Vine Trellis</td><td>Tower</td><td>Boo the Ghost</td></tr>
+              <tr><td>Seed Pod</td><td>Tower</td><td>Wizard Hat</td></tr>
+              <tr><td>Solar Dome</td><td>Tower</td><td>Honey Bee</td></tr>
+              <tr><td>Botanic Star</td><td>Tower</td><td>Spellbook</td></tr>
+            </tbody></table></div></div>
+        </details>
+      </section>
+      <section id="drill-down" class="drill-section" aria-label="Technical drill-down">
+        <h2>Technical details</h2>
+        <details class="doc-panel" data-searchable="true">
+          <summary>How account submissions travel</summary>
+          <div class="panel-body">
+            <p>Prototype flow: the browser uses WebAssembly to evaluate moves. Saving or signing in sends the timed replay to a local Node.js verifier backed by SQLite. Practice compares against the study copy in memory. Startup requests policy and session data, even if you only practice.</p>
             <div id="arch-diagram-slot" class="viz-box"></div>
           </div>
         </details>
-
-        <details class="doc-panel" open data-searchable="true">
-          <summary>2. Combinatorial Search Space &amp; Password Equivalency Proof</summary>
+        <details class="doc-panel" data-searchable="true">
+          <summary>Retry policy schedules</summary>
           <div class="panel-body">
-            <p>
-              Selecting one of <code>S = 6</code> hidden 3D scenes adds <code>2.585 bits</code> because sign-in never
-              hints at the enrolled scene. Each move encodes <code>24 × 6 × 8 × 4 = 4,608</code> states
-              (<code>12.17 bits/move</code>), plus optional 3-tier cadence rhythm (<code>+1.585 bits/transition</code>).
-              Across 10,000 uniform trials in <code>pazzle_core.wasm</code>, 8-move sequences averaged
-              <code>84.96</code> conservative effective bits (100% pass rate at 60 bits), while 10,000 biased
-              static-camera sequences averaged <code>38.78</code> bits (100% rejected).
-            </p>
-            <div id="entropy-chart-slot" class="viz-box"></div>
-          </div>
-        </details>
-
-        <details class="doc-panel" open data-searchable="true">
-          <summary>3. Exponential Backoff Lockout &amp; Optimal Burst-and-Reset Bound</summary>
-          <div class="panel-body">
-            <p>
-              After grace attempts, each consecutive failure multiplies lockout delay up to a 24-hour cap, and an
-              automatic quiet-window reset prevents permanent account griefing. Our Rust proof engine models both
-              continuous attacks and optimal burst-and-reset adversaries, bounding Enterprise accounts to at most
-              <code>533,810</code> online attempts across 100 years (19 attempts/day).
-            </p>
-            <div class="policy-switcher" role="group" aria-label="Select lockout policy for chart">
+            <p>Choose a policy to compare configured delays after consecutive failed sign-ins. This reference chart uses the prototype defaults, not account history. The height scale is logarithmic. Minute and hour labels are rounded. A quiet period can reset the counter.</p>
+            <div class="policy-switcher" role="group" aria-label="Select retry policy">
               <button type="button" class="chip-btn" data-policy="enterprise" aria-pressed="true">Enterprise Standard</button>
               <button type="button" class="chip-btn" data-policy="strict" aria-pressed="false">High Assurance</button>
-              <button type="button" class="chip-btn" data-policy="interactive" aria-pressed="false">Interactive Demo</button>
+              <button type="button" class="chip-btn" data-policy="interactive" aria-pressed="false">Interactive Demo Window</button>
             </div>
             <div id="lockout-chart-slot" class="viz-box"></div>
+            <p id="policy-summary" aria-live="polite"></p>
           </div>
         </details>
-
         <details class="doc-panel" data-searchable="true">
-          <summary>4. Six Procedural 3D Worlds &amp; WCAG 2.2 AA Controls</summary>
+          <summary>Move format and storage</summary>
           <div class="panel-body">
-            <p>
-              Users choose among <strong>Celestial Orrery</strong>, <strong>Kyoto Lantern Courtyard</strong>,
-              <strong>Clockwork Prism Vault</strong>, <strong>Bioluminescent Reef Trench</strong>,
-              <strong>Northern Lights Ridge</strong>, and <strong>Botanical Glasshouse</strong>. Every world exposes
-              24 sculpted landmarks with full keyboard navigation (<code>ArrowLeft</code>/<code>ArrowRight</code>,
-              <code>Enter</code>, <code>Q</code>/<code>E</code>/<code>W</code> camera orbit) and pauses continuous motion
-              when <code>prefers-reduced-motion: reduce</code> is set.
-            </p>
+            <p>The WebAssembly input starts with a world ID, rhythm flag, duration, length-prefixed organization and username, and move count. Each move uses five bytes: node, gesture, view, harmonic and cadence. Room and slot derive from the original node ID. The first move has no preceding pause.</p>
+            <p>SQLite stores account verifiers and metadata, challenges, sessions and audit events. Keep the local data directory private. The ten-second window uses client-reported timing and does not independently verify human performance.</p>
           </div>
         </details>
-      </section>
-
-      <section id="drill-down" class="drill-section" aria-label="Technical drill-down">
-        <h2>Technical Drill-Down &amp; Specifications</h2>
-
         <details class="doc-panel" data-searchable="true">
-          <summary>Verified Combinatorics &amp; Offline Argon2id Resistance Table</summary>
+          <summary>Local API and design decisions</summary>
           <div class="panel-body">
-            <div class="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Moves</th>
-                    <th>Spatial+Verb Bits</th>
-                    <th>With Cadence Bits</th>
-                    <th>ASCII-95 Equiv.</th>
-                    <th>Offline Expected Crack (10^6 Argon2id H/s)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><td class="tabular">6</td><td class="tabular">75.60</td><td class="tabular">83.53</td><td class="tabular">11.5 – 12.7 chars</td><td class="tabular">9.1 × 10^8 years (at 75.6 bits)</td></tr>
-                  <tr><td class="tabular">8</td><td class="tabular">99.94</td><td class="tabular">111.04</td><td class="tabular">15.2 – 16.9 chars</td><td class="tabular">1.9 × 10^16 years (at 99.9 bits)</td></tr>
-                  <tr><td class="tabular">10</td><td class="tabular">124.28</td><td class="tabular">138.55</td><td class="tabular">18.9 – 21.1 chars</td><td class="tabular">4.1 × 10^23 years (at 124.3 bits)</td></tr>
-                  <tr><td class="tabular">16</td><td class="tabular">197.30</td><td class="tabular">221.08</td><td class="tabular">30.0 – 33.6 chars</td><td class="tabular">3.9 × 10^45 years (at 197.3 bits)</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </details>
-
-        <details class="doc-panel" data-searchable="true">
-          <summary>Rust/WASM Binary Wire Format &amp; SQLite Persistence Schema</summary>
-          <div class="panel-body">
-            <pre class="code-block">[0]        scene_id (u8, 0..5)
-[1]        use_cadence (u8, 0 or 1)
-[2..6]     duration_ms (u32 big-endian, &lt;= 10000)
-[6..8]     tenant_len (u16 big-endian) + tenant UTF-8 bytes
-[..+2]     user_len (u16 big-endian) + username UTF-8 bytes
-[..+1]     move_count (u8, 6..16)
-[..+5*k]   moves: [node(0..23), verb(0..5), sector(0..7), harmonic(0..3), cadence(0..2)]</pre>
-            <p>
-              Server storage uses <code>node:sqlite</code> in WAL mode with four parameterized tables:
-              <code>accounts</code> (Argon2id verifier hash + AES-256-GCM metadata + lockout state),
-              <code>challenges</code> (60s single-use 256-bit nonces), <code>sessions</code> (SHA-256 session token
-              hashes with 30-minute expiry), and <code>audit_events</code> (structured security event history).
-            </p>
-          </div>
-        </details>
-
-        <details class="doc-panel" data-searchable="true">
-          <summary>HTTP API Endpoints &amp; Security Headers</summary>
-          <div class="panel-body">
-            <div class="table-scroll">
-              <table>
-                <thead>
-                  <tr><th>Method &amp; Route</th><th>CSRF</th><th>Auth</th><th>Purpose</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><code>GET /api/health</code></td><td>No</td><td>Public</td><td>Live version, WASM version, enrolled count</td></tr>
-                  <tr><td><code>GET /api/csrf</code></td><td>No</td><td>Public</td><td>Issues double-submit CSRF cookie and token</td></tr>
-                  <tr><td><code>GET /api/policies</code></td><td>No</td><td>Public</td><td>Lists lockout and min-entropy policy profiles</td></tr>
-                  <tr><td><code>POST /api/analyze</code></td><td>Yes</td><td>Public</td><td>Live WASM sequence strength evaluation</td></tr>
-                  <tr><td><code>POST /api/enroll</code></td><td>Yes</td><td>Public</td><td>Enrolls Argon2id credential + opens HttpOnly session</td></tr>
-                  <tr><td><code>POST /api/challenge</code></td><td>Yes</td><td>Public</td><td>Issues 60s single-use nonce + evaluates auto-reset</td></tr>
-                  <tr><td><code>POST /api/verify</code></td><td>Yes</td><td>Public</td><td>Verifies sequence, applies backoff lockout or opens session</td></tr>
-                  <tr><td><code>GET /api/session</code></td><td>No</td><td>Cookie</td><td>Returns masked account profile and SQLite audit log</td></tr>
-                  <tr><td><code>POST /api/account/rotate</code></td><td>Yes</td><td>Cookie</td><td>Replaces 3D sequence after verifying current sequence</td></tr>
-                  <tr><td><code>POST /api/account/policy</code></td><td>Yes</td><td>Cookie</td><td>Updates account lockout profile</td></tr>
-                  <tr><td><code>POST /api/logout</code></td><td>Yes</td><td>Cookie</td><td>Revokes all account sessions and clears cookie</td></tr>
-                  <tr><td><code>DELETE /api/account</code></td><td>Yes</td><td>Cookie</td><td>Revokes sessions and removes account permanently</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </details>
-
-        <details class="doc-panel" data-searchable="true">
-          <summary>Architecture Decision Records (ADR-0001 to ADR-0003)</summary>
-          <div class="panel-body">
-            <ul>
-              <li><strong>ADR-0001:</strong> Vanilla TypeScript SPA + Three.js WebGL2 + zero-dependency Rust/WASM shared core.</li>
-              <li><strong>ADR-0002:</strong> Node built-in <code>node:sqlite</code> WAL persistence + <code>Argon2id</code> + <code>AES-256-GCM</code> + <code>HttpOnly</code> sessions.</li>
-              <li><strong>ADR-0003:</strong> Dual entropy metric (combinatorial ceiling + bias-adjusted min-entropy floor) paired with burst-aware exponential backoff lockout.</li>
-            </ul>
+            <p>The prototype shares the Rust/WebAssembly core between the TypeScript app and the verifier. SQLite keeps local account records across restarts. The design notes in the repository cover the stack, persistence and retry policy.</p>
+            <div class="table-scroll"><table>
+              <thead><tr><th>Method</th><th>Paths under /api</th><th>Purpose</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td>GET</td><td>/health, /csrf, /policies, /session</td><td>Read service and session information</td><td>PROTOTYPE</td></tr>
+                <tr><td>POST</td><td>/analyze, /enroll, /challenge, /verify</td><td>Evaluate a sequence, create an account or sign in</td><td>PROTOTYPE</td></tr>
+                <tr><td>POST</td><td>/account/rotate, /account/policy, /logout</td><td>Change a key or policy, or sign out</td><td>PROTOTYPE</td></tr>
+                <tr><td>DELETE</td><td>/account</td><td>Remove an account</td><td>PROTOTYPE</td></tr>
+              </tbody>
+            </table></div>
           </div>
         </details>
       </section>
     </main>
-
-    <footer class="doc-footer">
-      <p>Pazzle v1.0.0 · Author: Prof Ash (ash@keyexchange.org) · MIT License</p>
-    </footer>
-
+    <footer class="doc-footer"><p>Pazzle v1.1.0 · PROTOTYPE only · Author: Prof Ash · MIT license</p></footer>
     <script src="./app.js" defer></script>
   </body>
 </html>

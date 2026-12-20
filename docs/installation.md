@@ -1,47 +1,38 @@
-# Installation Guide (`v1.0.0`)
+# Local installation · v1.1.0
 
-**Author:** Prof Ash (`ash@keyexchange.org`)
+**PROTOTYPE only · Author: Prof Ash**
 
-## Requirements
+Use Node.js 24.7 or later with `node:sqlite` and `crypto.argon2Sync`, npm, and a browser with WebAssembly. Earlier 24.x versions lack the server’s [Argon2 API](https://nodejs.org/api/crypto.html#cryptoargon2syncalgorithm-parameters). WebGL2 is for the 3D figures. The app offers named portraits if the renderer cannot start.
 
-- **Node.js:** `>= 24.0.0` (verified on `v26.8.2` with built-in `node:sqlite` and `crypto.argon2Sync`)
-- **npm:** `>= 10.0.0`
-- **Podman** (recommended on locked-down macOS hosts) or **Rust `>= 1.85`** with the `wasm32-unknown-unknown` target (only required if modifying `crates/pazzle-core`; a verified release binary is already committed at `public/wasm/pazzle_core.wasm`)
+## Start the app
 
-## Local Setup
+Run from the project root with the bundled `public/wasm/pazzle_core.wasm`:
 
-```bash
-# Install Node dependencies
-npm install
-
-# Build the production TypeScript SPA bundle into dist/
+```sh
+npm ci
 npm run build
-
-# Start the local verifier and web server on 127.0.0.1:8787
 npm run server
 ```
 
-## Rebuilding the Rust/WASM Core
+Open [Pazzle](http://127.0.0.1:8787/) and choose **Practice**. The [interactive guide](http://127.0.0.1:8787/docs/) uses the same server. Stop it with Ctrl+C. If the port is busy, use `PORT=8788 npm run server` and change the port in both links.
 
-On systems that restrict executing freshly compiled native binaries (such as macOS Santa Lockdown), build and test `crates/pazzle-core` inside Podman:
+The server binds to `127.0.0.1`. It reads the app from `dist/` and the guide from `docs/site/`. Rebuild after client or WebAssembly changes. Vite preview alone does not start the verifier.
 
-```bash
-# Build the local Rust + wasm32-unknown-unknown container image once
+## Rebuild WebAssembly when needed
+
+With Podman running, use the repository image to test Rust and refresh the browser and server module:
+
+```sh
 make rust-image
-
-# Run all Rust unit tests inside the Linux VM
 make test-rust
-
-# Compile optimized release WebAssembly binary to public/wasm/pazzle_core.wasm
 make build-wasm
+npm run build
 ```
 
-## Production Environment Variables
+Restart the server after replacing the module.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `PORT` | `8787` | Local TCP port on `127.0.0.1` |
-| `PAZZLE_DATA_DIR` | `.pazzle-data` | Directory storing `pazzle.sqlite` and mode-`0600` keyfiles |
-| `PAZZLE_PEPPER_KEY` | Auto-generated `0600` file | 64-char hex (256-bit) HMAC-SHA256 pepper key (set via KMS in production) |
-| `PAZZLE_ENC_KEY` | Auto-generated `0600` file | 64-char hex (256-bit) AES-256-GCM metadata encryption key |
-| `PAZZLE_SECURE_COOKIES` | `0` | Set to `1` behind TLS to enforce `__Host-` cookie prefixes and `Secure` attribute |
+## Test data
+
+`PAZZLE_DATA_DIR` selects a directory for SQLite and local key files. It defaults to `.pazzle-data` under the project root. Keep it outside the web roots and out of source control. Use a separate directory for each test installation. **Do not run `make clean` to fix a stale build:** it also removes the default account data and keys.
+
+The verifier accepts `PAZZLE_PEPPER_KEY` and `PAZZLE_ENC_KEY` as alternatives to local key files. Do not post their values in logs or issues. `PAZZLE_SECURE_COOKIES=1` requests secure cookies; it does not enable TLS. This setup is for local tests, not a public deployment.

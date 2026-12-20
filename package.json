@@ -1,12 +1,12 @@
 {
   "name": "pazzle",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "3D spatial-action authentication replacing passwords with short playable sequences, Rust/WASM cryptography, and exponential backoff lockout.",
   "type": "module",
   "author": "Prof Ash <ash@keyexchange.org>",
   "license": "MIT",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.7.0"
   },
   "scripts": {
     "dev": "vite",

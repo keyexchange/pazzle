@@ -3,16 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import * as THREE from "three";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { PazzleApp, autoMount, mountBrowserApp } from "../../src/main.ts";
-import { Pazzle3DEngine, createDefaultRenderer, type RendererFactory } from "../../src/scenes/engine.ts";
+import { PazzleApp, autoMount } from "../../src/main.ts";
+import { PalaceStage, createDefaultRenderer, type RendererFactory } from "../../src/scenes/engine.ts";
 import { ApiError, PazzleApiClient } from "../../src/services/apiClient.ts";
 import {
-  renderEntropyPanel,
   renderLockoutBanner,
   renderMathLab,
   renderMoveList,
   renderVaultPanel,
-  strengthPolarity,
 } from "../../src/ui/components.ts";
 import { el, svgEl } from "../../src/ui/dom.ts";
 import { PazzleWasmEngine, type WasmEntropyEvaluation } from "../../src/wasm/loader.ts";
@@ -43,185 +41,9 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
   document.body.replaceChildren();
-});
-
-describe("Pazzle3DEngine across all 6 procedural worlds", () => {
-  it("builds all 6 worlds, orbits, raycasts, animates pulses/trails, handles reduced motion, and disposes", () => {
-    const canvas = document.createElement("canvas");
-    Object.defineProperty(canvas, "clientWidth", { value: 640, configurable: true });
-    Object.defineProperty(canvas, "clientHeight", { value: 400, configurable: true });
-    canvas.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-
-    const hovered: Array<number | null> = [];
-    const activated: Array<{ idx: number; verb?: number }> = [];
-    const sectors: number[] = [];
-    const stub = createStubRendererFactory();
-
-    const engine = new Pazzle3DEngine({
-      canvas,
-      sceneId: 0,
-      quantizeSector: (az, elRad) => wasm.quantizeCameraSector(az, elRad),
-      rendererFactory: stub.factory,
-      reducedMotion: false,
-      callbacks: {
-        onNodeHover: (n) => hovered.push(n ? n.index : null),
-        onNodeActivate: (n, verb) => activated.push({ idx: n.index, verb }),
-        onSectorChange: (s) => sectors.push(s),
-      },
-    });
-
-    // Exercise all 6 scene builders
-    for (let id = 0; id < 6; id += 1) {
-      engine.loadScene(id);
-      expect(engine.getSceneDefinition().id).toBe(id);
-    }
-
-    // Camera stepping & elevation toggle
-    engine.stepOrbitAzimuth(1);
-    engine.toggleOrbitElevation();
-    engine.toggleOrbitElevation();
-    expect(sectors.length).toBeGreaterThan(2);
-
-    // Focus, pulse rings (including out-of-range guard), trails, resize
-    expect(engine.focusNode(5).index).toBe(5);
-    expect(engine.getFocusedNodeIndex()).toBe(5);
-    engine.triggerActivationEffect(5, 2);
-    engine.triggerActivationEffect(99, 0);
-    engine.triggerActivationEffect(5, 9);
-    engine.updateSequenceTrail([1]);
-    engine.updateSequenceTrail([1, 5, 99, 12]);
-    engine.resize(800, 500);
-
-    // Advance frames so pulse ring fades and is cleaned up
-    for (let i = 0; i < 60; i += 1) {
-      engine.renderFrame(0.02);
-    }
-
-    // Exercise requestAnimationFrame loop + reduced motion toggle
-    const rafCallbacks: FrameRequestCallback[] = [];
-    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
-      rafCallbacks.push(cb);
-      return rafCallbacks.length;
-    });
-    vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
-    engine.startLoop();
-    engine.startLoop(); // idempotent while running
-    rafCallbacks[0]?.(performance.now() + 16);
-    engine.setReducedMotion(true);
-    engine.startLoop(); // no-op under reduced motion
-    engine.setReducedMotion(false);
-
-    // Mock raycaster hits to test pointer hover, drag, hold, shift/alt/right-click, dblclick
-    const hitMesh = new THREE.Mesh();
-    hitMesh.userData.nodeIndex = 3;
-    const intersectSpy = vi.spyOn(THREE.Raycaster.prototype, "intersectObjects");
-    intersectSpy.mockReturnValue([{ object: hitMesh } as unknown as THREE.Intersection]);
-
-    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 320, clientY: 200 }));
-    expect(hovered).toContain(3);
-
-    // Drag gesture does not activate
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 100, clientY: 100 }));
-    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 140, clientY: 120 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 140, clientY: 120 }));
-    expect(activated).toHaveLength(0);
-
-    // Pointerup without pointerdown is ignored
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 140, clientY: 120 }));
-
-    // Right-click (button 2), Shift-click, Alt-click, and Hold
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200, button: 2 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200, button: 2 }));
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200, shiftKey: true }));
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200, altKey: true }));
-
-    let nowVal = 1000;
-    vi.spyOn(performance, "now").mockImplementation(() => nowVal);
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200 }));
-    nowVal = 1500;
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200 }));
-
-    canvas.dispatchEvent(new MouseEvent("dblclick", { clientX: 200, clientY: 200 }));
-    const ctxEv = new MouseEvent("contextmenu", { cancelable: true });
-    canvas.dispatchEvent(ctxEv);
-    expect(ctxEv.defaultPrevented).toBe(true);
-    expect(activated.map((a) => a.verb)).toEqual([3, 5, 4, 2, 1]);
-
-    // Miss raycast clears hover and ignores click/dblclick
-    intersectSpy.mockReturnValue([]);
-    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 10, clientY: 10 }));
-    expect(hovered[hovered.length - 1]).toBeNull();
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 10, clientY: 10 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 10, clientY: 10 }));
-    canvas.dispatchEvent(new MouseEvent("dblclick", { clientX: 10, clientY: 10 }));
-
-    // Zero-size canvas rect returns null safely
-    canvas.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 10, clientY: 10 }));
-
-    // Non-numeric userData returns null safely
-    canvas.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    const badMesh = new THREE.Mesh();
-    intersectSpy.mockReturnValue([{ object: badMesh } as unknown as THREE.Intersection]);
-    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 10, clientY: 10 }));
-
-    // PointerDown miss followed by PointerUp hit exercises fallback pickNodeAtClient (before dispose!)
-    intersectSpy.mockReturnValueOnce([]).mockReturnValueOnce([{ object: hitMesh } as unknown as THREE.Intersection]);
-    canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200 }));
-    canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200 }));
-
-    // Exercise createDefaultRenderer directly with a stub WebGLRenderer constructor
-    class FakeWebGLRenderer {
-      toneMapping = 0;
-      toneMappingExposure = 0;
-      setSize = () => {};
-      setPixelRatio = () => {};
-      render = () => {};
-      dispose = () => {};
-    }
-    const defRenderer = createDefaultRenderer(
-      canvas,
-      FakeWebGLRenderer as unknown as typeof THREE.WebGLRenderer,
-    );
-    expect((defRenderer as unknown as FakeWebGLRenderer).toneMappingExposure).toBe(1.15);
-
-    // Canvas with zero clientWidth/Height and zero devicePixelRatio uses default dimensions
-    const prevDpr = globalThis.devicePixelRatio;
-    Object.defineProperty(globalThis, "devicePixelRatio", { value: 0, configurable: true });
-    const zeroCanvas = document.createElement("canvas");
-    const zeroEngine = new Pazzle3DEngine({
-      canvas: zeroCanvas,
-      sceneId: 0,
-      quantizeSector: (az, elRad) => wasm.quantizeCameraSector(az, elRad),
-      rendererFactory: stub.factory,
-    });
-    expect(zeroEngine.getCurrentSector()).toBe(0);
-    zeroEngine.dispose();
-    Object.defineProperty(globalThis, "devicePixelRatio", { value: prevDpr, configurable: true });
-
-    // Default rendererFactory branch throws cleanly in headless DOM without WebGL context
-    expect(
-      () =>
-        new Pazzle3DEngine({
-          canvas: zeroCanvas,
-          sceneId: 0,
-          quantizeSector: (az, elRad) => wasm.quantizeCameraSector(az, elRad),
-        }),
-    ).toThrow();
-
-    // Advance rAF callback after dispose to cover exit guard
-    const rafCb = rafCallbacks[rafCallbacks.length - 1];
-    engine.dispose();
-    rafCb?.(performance.now() + 32);
-    engine.renderFrame(0.016); // no-op after dispose
-    expect(stub.disposed).toBe(true);
-  });
 });
 
 describe("DOM helpers, UI components, and ApiClient", () => {
@@ -232,68 +54,6 @@ describe("DOM helpers, UI components, and ApiClient", () => {
 
     const svg = svgEl("svg", { viewBox: "0 0 10 10" }, svgEl("title", undefined, "icon"));
     expect(svg.namespaceURI).toBe("http://www.w3.org/2000/svg");
-
-    expect(strengthPolarity("maximum")).toBe("ok");
-    expect(strengthPolarity("good")).toBe("warn");
-    expect(strengthPolarity("weak")).toBe("error");
-
-    expect(renderEntropyPanel(null, 60, 0).textContent).toContain("Play at least 6 moves");
-    expect(renderEntropyPanel(null, 60, 3).textContent).toContain("Add 3 more");
-
-    const weakEval: WasmEntropyEvaluation = {
-      ok: true,
-      commitmentHex: "0".repeat(64),
-      canonicalHex: "00",
-      moveCount: 6,
-      statesPerMove: 4608,
-      combinatorialBits: 75.6,
-      effectiveMinBits: 35,
-      spaceLog10: 22.76,
-      effectiveSpaceLog10: 10.5,
-      equivAscii95Len: 5.3,
-      equivAlnum62Len: 5.8,
-      equivLower36Len: 6.7,
-      equivPin10Len: 10.5,
-      uniqueNodes: 3,
-      uniqueVerbs: 1,
-      uniqueSectors: 1,
-      uniqueHarmonics: 1,
-      onlineBreachProb100y: 0.001,
-      offlineCrackYearsLog10: 1,
-      strengthTier: "weak",
-    };
-    expect(renderEntropyPanel(weakEval, 60, 6).textContent).toContain("Orbit the camera");
-
-    const strongEval: WasmEntropyEvaluation = {
-      ...weakEval,
-      effectiveMinBits: 92,
-      uniqueNodes: 6,
-      uniqueVerbs: 4,
-      uniqueSectors: 3,
-      uniqueHarmonics: 2,
-      onlineBreachProb100y: 1e-22,
-      strengthTier: "strong",
-    };
-    // Regression: diverse 6-move sequence (75.6 bits) below 78-bit High Assurance floor MUST show error banner, never green ok
-    const subFloorDiverse: WasmEntropyEvaluation = {
-      ...strongEval,
-      effectiveMinBits: 75.6,
-      strengthTier: "good",
-    };
-    const subFloorDom = renderEntropyPanel(subFloorDiverse, 78, 6);
-    expect(subFloorDom.querySelector("[data-kind='error']")?.textContent).toContain("Below 78-bit policy minimum");
-    expect(subFloorDom.textContent).not.toContain("Meets 78-bit policy");
-
-    // Above floor with tips still shows warn banner
-    const aboveWithTips: WasmEntropyEvaluation = {
-      ...strongEval,
-      effectiveMinBits: 65,
-      uniqueSectors: 1,
-      strengthTier: "good",
-    };
-    expect(renderEntropyPanel(aboveWithTips, 60, 6).querySelector("[data-kind='warn']")?.textContent).toContain("Orbit the camera");
-
-    expect(renderEntropyPanel(strongEval, 60, 6).textContent).toContain("Meets 60-bit policy");
 
     expect(renderMoveList(0, [], false).textContent).toContain("No moves recorded yet");
     expect(
@@ -327,7 +87,7 @@ describe("DOM helpers, UI components, and ApiClient", () => {
         return new Response(JSON.stringify({ csrfToken: "c".repeat(64) }), { status: 200 });
       }
       if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({ status: "ok", version: "1.0.0", wasmCoreVersion: "1.0.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
+        return new Response(JSON.stringify({ status: "ok", version: "1.1.0", wasmCoreVersion: "1.1.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
       }
       if (url.endsWith("/api/analyze")) {
         return new Response(JSON.stringify({ error: "WEAK", message: "Too weak", details: { min: 60 } }), { status: 422 });
@@ -419,7 +179,7 @@ describe("DOM helpers, UI components, and ApiClient", () => {
 });
 
 describe("PazzleApp full SPA integration", () => {
-  it("drives Enroll, Sign In, Lockout countdown, Math Lab, Vault, keyboard nav, theme, and delete modal", async () => {
+  it("keeps the secret across room changes but never shows it during recall or sign-in", async () => {
     const policies = [
       {
         id: "enterprise" as const,
@@ -526,258 +286,146 @@ describe("PazzleApp full SPA integration", () => {
     vi.useFakeTimers();
     const root = document.createElement("div");
     document.body.appendChild(root);
-    const stub = createStubRendererFactory();
-
-    const app = new PazzleApp({ root, wasm, api, rendererFactory: stub.factory, reducedMotion: true });
+    vi.stubGlobal('localStorage', {getItem:()=>null,setItem:vi.fn()});
+    const {factory} = createStubRendererFactory();
+    const app = new PazzleApp({root,api,wasm,rendererFactory:factory});
     await app.init();
-
-    // Theme toggle
-    app.toggleTheme();
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    app.toggleTheme();
-
-    // Form inputs & cadence checkbox
-    const tenantIn = root.querySelector<HTMLInputElement>("#tenant-input")!;
-    tenantIn.value = "acme-corp";
-    tenantIn.dispatchEvent(new Event("input"));
-    const userIn = root.querySelector<HTMLInputElement>("#username-input")!;
-    userIn.value = "alice";
-    userIn.dispatchEvent(new Event("input"));
-    const dispIn = root.querySelector<HTMLInputElement>("#display-input")!;
-    dispIn.value = "Alice";
-    dispIn.dispatchEvent(new Event("input"));
-    const polSel = root.querySelector<HTMLSelectElement>("#policy-select")!;
-    polSel.value = "interactive";
-    polSel.dispatchEvent(new Event("change"));
-    const cadBox = root.querySelector<HTMLInputElement>("#cadence-check")!;
-    cadBox.checked = true;
-    cadBox.dispatchEvent(new Event("change"));
-
-    // Keyboard & camera controls + scene selection
-    const canvas = root.querySelector<HTMLCanvasElement>("canvas")!;
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "q" }));
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "e" }));
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "w" }));
-    canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-
-    // Record 6 diverse moves and enroll
-    app.selectScene(1);
-    for (let i = 0; i < 6; i += 1) {
-      app.handleNodeActivation((i * 4) % 24, i % 6);
+    const pick = (selector:string,i=0) => document.querySelectorAll<HTMLButtonElement>(selector)[i]!;
+    const press = (selector:string,i=0) => pick(selector,i).click();
+    const key = (key:string)=>document.dispatchEvent(new KeyboardEvent('keydown',{key}));
+    const close = ()=>press('dialog[open] .tool');
+    const play = () => {
+      for (let i=0;i<8;i++) {
+        key('ASDF'[i%4]!); key(String(i%6+1)); key('ZXCV'[i%4]!); key('E');
+        press('.figure',i%6);
+      }
+    };
+    const send = async () => {
+      const form = document.querySelector('dialog[open] form')!;
+      form.dispatchEvent(new Event('submit',{cancelable:true}));
+      await vi.advanceTimersByTimeAsync(10);
+    };
+    press('.utility .tool'); press('.utility .tool');
+    const fox = pick('.figure');
+    fox.dispatchEvent(new PointerEvent('pointerdown'));
+    vi.advanceTimersByTime(500);
+    fox.dispatchEvent(new MouseEvent('click',{detail:1}));
+    fox.dispatchEvent(new PointerEvent('pointercancel'));
+    fox.dispatchEvent(new MouseEvent('contextmenu',{button:2}));
+    fox.dispatchEvent(new MouseEvent('click',{altKey:true}));
+    fox.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
+    press('[aria-label="Review route"]');
+    const lines = Array.from(document.querySelectorAll('dialog[open] .move-item span'),e=>e.textContent?.split(' · ')[0]);
+    expect(lines).toEqual(['Hold','Spin right','Spin left','Chord']);
+    close();press('[aria-label="Start over"]');
+    press('.utility .help'); key('A');
+    expect(document.querySelector('dialog')?.textContent).toContain('Solstice Core → Courtyard · Pip the Fox');
+    close();
+    press('.picker'); press('dialog[open] .worlds button',1);
+    expect(pick('.picker').textContent).toContain('Kyoto');
+    press('.picker'); press('dialog[open] .worlds button',1);
+    press('.room',1); press('.tile',2); press('.tone',2);
+    press('.camera button'); press('.camera button',1); press('.camera button',2);
+    key('Q'); key('W'); key('ArrowRight'); key('ArrowLeft'); key('ArrowDown'); key('ArrowRight'); key('Escape');
+    expect(document.activeElement?.textContent).toBe('Fairy Mushroom');
+    press('.figure'); press('[aria-label="Undo last move"]'); press('.panel .primary');
+    expect(root.textContent).toContain('at least six');
+    press('#rhythm');press('#rhythm');press('[aria-label="Start over"]');
+    play();press('[aria-label="Review route"]');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('Library · back center · Dawn Sword');
+    close();press('.panel .primary');
+    expect(pick('[aria-label="Review route"]').hidden).toBe(true);
+    press('.figure');press('.panel .primary');
+    expect(root.textContent).toContain('Not quite');
+    expect(api.enroll).not.toHaveBeenCalled();
+    press('.edit');close();play();press('.panel .primary');
+    expect(pick('dialog[open] .primary').disabled).toBe(false);
+    vi.mocked(api.enroll).mockRejectedValueOnce(new ApiError(409,'ACCOUNT_EXISTS','Taken'));
+    const pending = send();
+    const cancel = new Event('cancel',{cancelable:true});
+    document.querySelector('dialog[open]')!.dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    await pending; expect(document.body.textContent).toContain('Taken');
+    await send(); expect(api.enroll).toHaveBeenLastCalledWith(expect.objectContaining({sequence:expect.objectContaining({sceneId:1,moves:expect.arrayContaining([expect.objectContaining({node:7,verb:1,harmonic:1,sector:2})])})}));
+    expect(root.textContent).toContain('Persisted Audit Log');
+    pick('#vault-policy').dispatchEvent(new Event('change'));await vi.advanceTimersByTimeAsync(1);
+    press('.btn-danger');close();press('.control-row button');await vi.advanceTimersByTimeAsync(1);
+    expect(api.logout).toHaveBeenCalled();
+    press('.panel .primary');expect(root.textContent).toContain('six moves');
+    press('.figure');vi.advanceTimersByTime(10200);expect(root.textContent).toContain('Time’s up');press('[aria-label="Start over"]');
+    for(const mode of ['locked','fail-api','fail-net','ok'] as const) {
+      challengeMode = mode;
+      play();press('.panel .primary');await send();
+      if(mode==='locked'||mode==='fail-api') {
+        expect(pick('.panel .primary').disabled).toBe(true);
+        await vi.advanceTimersByTimeAsync(4500);
+        expect(pick('.panel .primary').disabled).toBe(false);
+      }
     }
-    vi.advanceTimersByTime(600);
-    await app.submitEnroll();
-    expect(root.textContent).toContain("Persisted Audit Log");
-
-    // Change vault policy
-    const vaultPol = root.querySelector<HTMLSelectElement>("#vault-policy")!;
-    vaultPol.value = "interactive";
-    vaultPol.dispatchEvent(new Event("change"));
-    await Promise.resolve();
-
-    // Open delete modal and cancel, then confirm
-    const delBtn = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Delete account")!;
-    delBtn.click();
-    const cancelBtn = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Cancel")!;
-    cancelBtn.click();
-    delBtn.click();
-    const confirmBtn = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Delete permanently")!;
-    confirmBtn.click();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Math Lab tab + sliders
-    app.setTab("lab");
-    const slider = root.querySelector<HTMLInputElement>("#lab-moves")!;
-    slider.value = "10";
-    slider.dispatchEvent(new Event("input"));
-    const labCad = root.querySelector<HTMLInputElement>("#lab-cadence")!;
-    labCad.checked = true;
-    labCad.dispatchEvent(new Event("change"));
-    const labPol = root.querySelector<HTMLSelectElement>("#lab-policy")!;
-    labPol.value = "interactive";
-    labPol.dispatchEvent(new Event("change"));
-
-    // Sign-in tab: locked challenge, failed API lockout + countdown tick, network failure, then valid sign-in + logout
-    app.setTab("signin");
-    for (let i = 0; i < 6; i += 1) {
-      app.handleNodeActivation(i, 0);
-    }
-    challengeMode = "locked";
-    await app.submitSignIn();
-    vi.advanceTimersByTime(1000);
-
-    challengeMode = "fail-api";
-    for (let i = 0; i < 6; i += 1) {
-      app.handleNodeActivation(i, 0);
-    }
-    await app.submitSignIn();
-    vi.advanceTimersByTime(2500);
-
-    challengeMode = "fail-net";
-    for (let i = 0; i < 6; i += 1) {
-      app.handleNodeActivation(i, 0);
-    }
-    await app.submitSignIn();
-
-    challengeMode = "ok";
-    for (let i = 0; i < 6; i += 1) {
-      app.handleNodeActivation(i, 0);
-    }
-    await app.submitSignIn();
-
-    const signOutBtn = Array.from(root.querySelectorAll("button")).find((b) => b.textContent === "Sign out")!;
-    signOutBtn.click();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Empty vault state
-    app.setTab("vault");
-    expect(root.textContent).toContain("No active session");
-
-    // Switch back to enroll, clear tenant/username to exercise default fallbacks, record 1 move, advance past 10s, and re-render expired panel
-    app.setTab("enroll");
-    const tIn = root.querySelector<HTMLInputElement>("#tenant-input")!;
-    tIn.value = "";
-    tIn.dispatchEvent(new Event("input"));
-    const uIn = root.querySelector<HTMLInputElement>("#username-input")!;
-    uIn.value = "";
-    uIn.dispatchEvent(new Event("input"));
-    app.handleNodeActivation(0, 0);
-    const cadToggle = root.querySelector<HTMLInputElement>("#cadence-check")!;
-    cadToggle.checked = false;
-    cadToggle.dispatchEvent(new Event("change"));
-    const undoEmpty = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Undo")!;
-    undoEmpty.click();
-    app.handleNodeActivation(0, 0);
-    const submitEnrollBtn = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Save & Enroll Sequence")!;
-    expect(submitEnrollBtn).toBeTruthy();
-
-    vi.advanceTimersByTime(7600);
-    vi.advanceTimersByTime(3200);
-    // Re-render side panel while expired -> covers expired branch in buildSidePanel()
-    app.handleNodeActivation(1, 0);
-    expect(root.textContent).toContain("Window expired");
-    app.setTab("lab");
-    app.selectScene(2); // side-column absent -> falls back to render()
-
-    // Trigger canvas pointer click -> exercises engine onNodeActivate callback in PazzleApp
-    app.setTab("enroll");
-    const hitMesh = new THREE.Mesh();
-    hitMesh.userData.nodeIndex = 2;
-    vi.spyOn(THREE.Raycaster.prototype, "intersectObjects").mockReturnValue([
-      { object: hitMesh } as unknown as THREE.Intersection,
-    ]);
-    const liveCanvas = root.querySelector<HTMLCanvasElement>("canvas")!;
-    liveCanvas.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    liveCanvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 200, clientY: 200 }));
-    liveCanvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 200 }));
-    liveCanvas.dispatchEvent(new PointerEvent("pointerup", { clientX: 200, clientY: 200 }));
-    // Also exercise miss hover -> default hint text
-    vi.spyOn(THREE.Raycaster.prototype, "intersectObjects").mockReturnValue([]);
-    liveCanvas.dispatchEvent(new PointerEvent("pointermove", { clientX: 5, clientY: 5 }));
-
-    // Exercise click on Submit in Enroll and Sign In, plus non-ApiError enroll failure and ApiError without details
-    const errApi = {
-      ...api,
-      enroll: vi.fn(async () => {
-        throw new Error("boom");
-      }),
-      verify: vi.fn(async () => {
-        throw new ApiError(401, "AUTH_FAILED", "Mismatch with empty details", {});
-      }),
-    } as unknown as PazzleApiClient;
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query: string) => ({ matches: query.includes("dark") || query.includes("reduce") }) as MediaQueryList,
-    );
-    const darkRoot = document.createElement("div");
-    const darkApp = new PazzleApp({ root: darkRoot, wasm, api: errApi, rendererFactory: stub.factory });
-    await darkApp.init();
-    for (let i = 0; i < 6; i += 1) darkApp.handleNodeActivation(i, 0);
-    Array.from(darkRoot.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Save & Enroll Sequence")!.click();
-    await Promise.resolve();
-    darkApp.setTab("signin");
-    for (let i = 0; i < 6; i += 1) darkApp.handleNodeActivation(i, 0);
-    Array.from(darkRoot.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Verify & Sign In")!.click();
-    await Promise.resolve();
-    await Promise.resolve();
-    darkApp.destroy();
-
-    // Click scene strip button, tab button, and theme button via DOM
-    const tabBtns = Array.from(root.querySelectorAll<HTMLButtonElement>(".tab-btn"));
-    tabBtns[0]?.click();
-    const scenePills = Array.from(root.querySelectorAll<HTMLButtonElement>(".scene-pill"));
-    scenePills[2]?.click();
-    const themeToggle = root.querySelector<HTMLButtonElement>("[aria-label='Toggle light and dark theme']");
-    themeToggle?.click();
-
+    expect(root.textContent).toContain('Sign out');
+    press('.btn-danger');press('dialog[open] .btn-danger');await vi.advanceTimersByTimeAsync(2);
+    press('nav button',3);expect(root.textContent).toContain('No active session');
+    press('footer button');pick('#lab-moves').dispatchEvent(new Event('input'));press('#lab-cadence');pick('#lab-policy').dispatchEvent(new Event('change'));
+    press('nav button',2);
+    press('#rhythm');
+    for(let i=0;i<9;i++) { press('.figure'); vi.advanceTimersByTime(1500); }
+    press('.panel .primary');
+    expect(root.textContent).toContain('These pauses need more than ten seconds');
+    press('#rhythm');press('[aria-label="Start over"]');
+    for(let i=0;i<17;i++) press('.figure');
+    expect(root.textContent).toContain('Maximum');
+    press('.panel .primary');press('.edit');press('dialog[open] .btn');
+    play();vi.advanceTimersByTime(12000);press('.panel .primary');
+    press('.figure');vi.advanceTimersByTime(10100);expect(root.textContent).toContain('Start over');
+    press('[aria-label="Start over"]');play();vi.advanceTimersByTime(10100);
+    expect(root.textContent).toContain('Submit these moves');press('.panel .primary');
+    expect(root.textContent).toContain('You remembered');expect(api.enroll).toHaveBeenCalledTimes(2);
+    app.setTab('enroll');
+    const six = ()=>{for(let i=0;i<6;i++) press('.figure');};
+    six();expect(root.textContent).toContain('vary the gesture');press('.panel .primary');six();press('.panel .primary');
+    expect(pick('dialog[open] .primary').disabled).toBe(true);await send();expect(api.enroll).toHaveBeenCalledTimes(2);close();
     app.destroy();
-    vi.useRealTimers();
   });
 
-  it("handles server unreachable on init, enroll failure, undo/reset, and mountBrowserApp", async () => {
-    const failApi = {
-      listPolicies: vi.fn(async () => {
-        throw new Error("offline");
-      }),
-      getSession: vi.fn(async () => {
-        throw new Error("offline");
-      }),
-      enroll: vi.fn(async () => {
-        throw new ApiError(422, "WEAK_SEQUENCE", "Too weak");
-      }),
-    } as unknown as PazzleApiClient;
+  it('offers text targets and local practice without WebGL or a service',async()=>{
+    const root = el('div',{id:'pazzle-root'});document.body.append(root);
+    vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(new Response(fs.readFileSync('public/wasm/pazzle_core.wasm'))).mockRejectedValue(new Error('offline'));
+    const app = await autoMount(()=>{throw new Error('WebGL unavailable');});
+    expect(root.textContent).toContain('Server unavailable');
+    root.querySelector<HTMLButtonElement>('[aria-label="Switch theme"]')!.click();
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(root.querySelector('.figure img')?.getAttribute('src')).toBe('/palace/portraits/0.webp');
+    expect(root.querySelectorAll('.figure')).toHaveLength(6);
+    for(let i=0;i<6;i++) root.querySelector<HTMLButtonElement>('.figure')!.click();
+    expect(root.querySelector<HTMLButtonElement>('.panel .primary')!.disabled).toBe(true);
+    app!.setTab('practice');expect(root.textContent).toContain('Portrait view');
+    app!.destroy();
+  });
+});
 
-    const root = document.createElement("div");
+describe('3D room renderer',()=>{
+  it('keeps coordinates stable, animates choices on demand and releases old meshes',()=>{
+    const canvas = el('canvas');
+    class Renderer { toneMapping=0; }
+    expect(createDefaultRenderer(canvas,Renderer as unknown as typeof THREE.WebGLRenderer)).toBeInstanceOf(Renderer);
     const stub = createStubRendererFactory();
-    const app = new PazzleApp({ root, wasm, api: failApi, rendererFactory: stub.factory });
-    await app.init();
-    expect(root.textContent).toContain("Could not reach the Pazzle verification server");
-
-    // Click gesture chip, harmonic chip, camera buttons, undo, reset
-    const chips = Array.from(root.querySelectorAll<HTMLButtonElement>(".chip-btn"));
-    chips.forEach((c) => c.click());
-    const undoBtn = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Undo")!;
-    undoBtn.click();
-    const resetBtn = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Reset")!;
-    resetBtn.click();
-
-    // Record >16 moves to exercise rejected move toast
-    for (let i = 0; i < 17; i += 1) {
-      app.handleNodeActivation(i % 24, 0);
+    let time = 0;
+    vi.spyOn(performance,'now').mockImplementation(()=>time);
+    let draw:FrameRequestCallback;
+    vi.spyOn(globalThis,'requestAnimationFrame').mockImplementation(cb=>{draw=cb;return 1;});
+    const dispose = vi.spyOn(THREE.BufferGeometry.prototype,'dispose');
+    const stage = new PalaceStage(canvas,stub.factory,false);
+    stage.show(0,0);stage.highlight(1);stage.view(5);
+    for (const gesture of [0,1,2,3,4,5]) {
+      stage.play(0,1,gesture);
+      const before = stub.renders;
+      time += 100; draw!(time);
+      time += 250; draw!(time);
+      expect(stub.renders - before).toBe(2);
     }
-    await app.submitEnroll();
-    expect(root.textContent).toContain("Too weak");
-
-    // Lab tab with empty policies fallback
-    app.setTab("lab");
-    expect(root.textContent).toContain("Combinatorial");
-    app.destroy();
-
-    // Verify mountBrowserApp fetches wasm and mounts cleanly
-    const wasmBytes = fs.readFileSync(path.resolve("public/wasm/pazzle_core.wasm"));
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.includes("pazzle_core.wasm")) {
-        return new Response(wasmBytes, { status: 200 });
-      }
-      if (url.includes("/api/policies")) {
-        return new Response(JSON.stringify({ policies: [] }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ authenticated: false, account: null, auditEvents: [] }), { status: 200 });
-    });
-    const mountRoot = document.createElement("div");
-    mountRoot.id = "pazzle-root";
-    document.body.appendChild(mountRoot);
-    const mounted = await autoMount({ rendererFactory: stub.factory });
-    expect(mounted).not.toBeNull();
-    mounted!.destroy();
-    mountRoot.remove();
-    expect(autoMount({ rendererFactory: stub.factory })).toBeNull();
-    const mountedDirect = await mountBrowserApp(document.createElement("div"), { rendererFactory: stub.factory });
-    mountedDirect.destroy();
+    stage.show(5,3);expect(dispose).toHaveBeenCalled();expect(stub.renders).toBeGreaterThan(4);
+    stage.dispose();expect(stub.disposed).toBe(true);
+    const quiet = new PalaceStage(canvas,stub.factory,true);
+    quiet.show(2,2);const renders = stub.renders;quiet.play(2,0,1);expect(stub.renders).toBe(renders);quiet.dispose();
   });
 });
