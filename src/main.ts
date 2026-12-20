@@ -1,6 +1,12 @@
 import "./ui/styles.css";
 import { checkPalacePractice, type PracticeResult } from "./core/rehearsal.ts";
 import {
+  type OutputProfileId,
+  type SiteInputMode,
+  getProfileSpec,
+  normalizeSiteInput,
+} from "./core/siteNormalize.ts";
+import {
   MAX_SEQUENCE_DURATION_MS,
   MIN_SEQUENCE_MOVES,
   PalaceRecorder,
@@ -15,11 +21,14 @@ import { ApiError, PazzleApiClient } from "./services/apiClient.ts";
 import type {
   AppTab,
   AuditEventInfo,
+  GeneratorSetupInfo,
+  GeneratorStatusInfo,
   LockoutPolicyInfo,
   LockoutProfileId,
   LockoutStateInfo,
   PalaceSequencePayload,
   PublicAccountInfo,
+  SeedMarkerInfo,
 } from "./types.ts";
 import {
   renderEntropyPanel,
@@ -31,6 +40,14 @@ import {
   renderVaultPanel,
 } from "./ui/components.ts";
 import { clearChildren, el, formatDurationMs } from "./ui/dom.ts";
+import {
+  CLIPBOARD_CLEAR_MS,
+  type GeneratorOutputState,
+  downloadTextFile,
+  renderGeneratorSidePanel,
+  renderGeneratorVaultCard,
+  safeFilenameSlug,
+} from "./ui/generatorUi.ts";
 import {
   type FlowStep,
   actionChips,
@@ -49,7 +66,7 @@ import {
 } from "./ui/palaceUi.ts";
 import { type HashOptions, mountShowcase, parseHash } from "./ui/showcase.ts";
 import type { ProtocolVersion, WasmEntropyEvaluation } from "./wasm/loader.ts";
-import { PazzleWasmEngine } from "./wasm/loader.ts";
+import { PazzleWasmEngine, hexToBytes } from "./wasm/loader.ts";
 
 export interface BootstrapOptions {
   root: HTMLElement;
@@ -94,6 +111,7 @@ export class PazzleApp {
   // Memory palace (protocol 2)
   private readonly study: PalaceRecorder;
   private readonly run: PalaceRecorder;
+  private readonly gen: PalaceRecorder;
   private palaceEngine: PalaceEngine | null = null;
   private palaceId = 0;
   private step: FlowStep = "study";
@@ -131,6 +149,27 @@ export class PazzleApp {
   private auditEvents: AuditEventInfo[] = [];
   private lockoutInfo: LockoutStateInfo | null = null;
   private runEval: WasmEntropyEvaluation | null = null;
+  private genEval: WasmEntropyEvaluation | null = null;
+  private genStatus: GeneratorStatusInfo | null = null;
+  private genSetup: GeneratorSetupInfo | null = null;
+  private genEnableTotpDraft = true;
+  private genConfirmDisable = false;
+  private genConfirmReset = false;
+  private genBusy = false;
+  private genVaultMessage: { kind: "info" | "ok" | "warn" | "error"; text: string } | null = null;
+  private genTotpCode = "";
+  private genSiteInput = "";
+  private genSiteMode: SiteInputMode = "host";
+  private genCounter = 1;
+  private genProfile: OutputProfileId = "hex64";
+  private genSeedMarker: SeedMarkerInfo | null = null;
+  private genOutput: GeneratorOutputState | null = null;
+  private genClipboardNotice: string | null = null;
+  private genRootHex: string | null = null;
+  private genRootConfirmed = false;
+  private genRootTimer: ReturnType<typeof setTimeout> | null = null;
+  private clipboardTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastCopiedValue: string | null = null;
   private statusMessage: { kind: "info" | "ok" | "warn" | "error"; text: string } | null = null;
   private theme: "light" | "dark" = "light";
   private readonly reducedMotion: boolean;
@@ -155,8 +194,10 @@ export class PazzleApp {
     this.palaceId = this.hash.palace ?? 0;
     this.study = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, false);
     this.run = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, true);
+    // Generator mode always keeps rhythm off and untimed so timing never alters derived passwords.
+    this.gen = new PalaceRecorder(this.wasm, this.palaceId, false, false);
     this.legacy = new SequenceRecorder(this.wasm, 0, this.useCadence);
-    if (this.hash.tab === "signin" || this.hash.tab === "lab" || this.hash.tab === "vault") {
+    if (this.hash.tab === "signin" || this.hash.tab === "generate" || this.hash.tab === "lab" || this.hash.tab === "vault") {
       this.activeTab = this.hash.tab;
     }
     this.theme = this.hash.theme ?? this.detectInitialTheme();
@@ -181,6 +222,9 @@ export class PazzleApp {
       this.auditEvents = sessRes.auditEvents;
       if (this.policies.length > 0) {
         this.labPolicyId = this.policies[0]!.id;
+      }
+      if (this.account) {
+        await this.refreshGeneratorStatus();
       }
     } catch {
       this.statusMessage = { kind: "error", text: "Could not reach the Pazzle server. Start the server and reload." };
@@ -209,6 +253,7 @@ export class PazzleApp {
     }
     globalThis.removeEventListener("pointermove", this.onWindowPointerMove);
     globalThis.removeEventListener("pointerup", this.onWindowPointerUp);
+    this.clearGeneratorSecret();
     this.disposeEngines();
   }
 
@@ -227,6 +272,8 @@ export class PazzleApp {
     this.legacyMode = false;
     this.run.reset();
     this.runEval = null;
+    this.gen.reset();
+    this.genEval = null;
     if (tab === "signin") {
       this.step = "study";
     }
@@ -245,8 +292,10 @@ export class PazzleApp {
     this.palaceId = id;
     this.study.setPalace(id);
     this.run.setPalace(id);
+    this.gen.setPalace(id);
     this.studyEval = null;
     this.runEval = null;
+    this.genEval = null;
     this.practice = null;
     this.passedPayload = null;
     this.step = "study";
@@ -289,6 +338,9 @@ export class PazzleApp {
   }
 
   private activeRecorder(): PalaceRecorder {
+    if (this.activeTab === "generate") {
+      return this.gen;
+    }
     return this.isStudy() || (this.activeTab === "enroll" && this.step === "enroll") ? this.study : this.run;
   }
 
@@ -316,6 +368,8 @@ export class PazzleApp {
       this.studyEval = res.evaluation;
       this.passedPayload = null;
       this.practice = null;
+    } else if (rec === this.gen) {
+      this.genEval = res.evaluation;
     } else {
       this.runEval = res.evaluation;
     }
@@ -350,6 +404,8 @@ export class PazzleApp {
     if (rec === this.study) {
       this.studyEval = ev;
       this.passedPayload = null;
+    } else if (rec === this.gen) {
+      this.genEval = ev;
     } else {
       this.runEval = ev;
     }
@@ -364,6 +420,8 @@ export class PazzleApp {
       this.studyEval = null;
       this.passedPayload = null;
       this.practice = null;
+    } else if (rec === this.gen) {
+      this.genEval = null;
     } else {
       this.runEval = null;
     }
@@ -504,6 +562,7 @@ export class PazzleApp {
       this.account = res.account;
       const sess = await this.api.getSession();
       this.auditEvents = sess.auditEvents;
+      await this.refreshGeneratorStatus();
       this.study.reset();
       this.run.reset();
       this.studyEval = null;
@@ -542,6 +601,7 @@ export class PazzleApp {
       this.lockoutInfo = null;
       const sess = await this.api.getSession();
       this.auditEvents = sess.auditEvents;
+      await this.refreshGeneratorStatus();
       this.resetRuns();
       this.statusMessage = { kind: "ok", text: `Signed in as ${verified.account.displayName} in ${(payload.durationMs / 1000).toFixed(1)} s.` };
       this.activeTab = "vault";
@@ -570,10 +630,297 @@ export class PazzleApp {
   private resetRuns(): void {
     this.run.reset();
     this.runEval = null;
+    this.gen.reset();
+    this.genEval = null;
     this.legacy.reset();
     this.legacyEval = null;
     this.legacyEngine?.clearTrail();
     this.syncPlacements();
+  }
+
+  // ------------------------------------------------------------ generator (v2.1.0)
+
+  async refreshGeneratorStatus(): Promise<void> {
+    this.genStatus = await this.api.generatorStatus();
+    if (this.genStatus.seedMarker) {
+      this.genSeedMarker = this.genStatus.seedMarker;
+    }
+  }
+
+  clearGeneratorSecret(): void {
+    this.genRootHex = null;
+    this.genRootConfirmed = false;
+    this.genOutput = null;
+    this.genClipboardNotice = null;
+    if (this.genRootTimer !== null) {
+      clearTimeout(this.genRootTimer);
+      this.genRootTimer = null;
+    }
+    if (this.clipboardTimer !== null) {
+      clearTimeout(this.clipboardTimer);
+      this.clipboardTimer = null;
+    }
+    this.lastCopiedValue = null;
+  }
+
+  private scheduleRootExpiry(): void {
+    if (this.genRootTimer !== null) {
+      clearTimeout(this.genRootTimer);
+    }
+    this.genRootTimer = setTimeout(() => {
+      this.clearGeneratorSecret();
+      this.renderSidePanel();
+    }, 5 * 60 * 1000);
+  }
+
+  private recomputeCachedSiteOutput(): boolean {
+    if (!this.genRootHex) {
+      return false;
+    }
+    const norm = normalizeSiteInput(this.genSiteInput, this.genSiteMode);
+    if (!norm.ok) {
+      return false;
+    }
+    const spec = getProfileSpec(this.genProfile);
+    const derived = this.wasm.deriveSiteOutput(this.genRootHex, norm.normalized, this.genCounter, spec.code);
+    this.genOutput = {
+      site: norm.normalized,
+      counter: this.genCounter,
+      derived,
+      confirmed: this.genRootConfirmed,
+      revealProfile: false,
+      revealFullHash: false,
+    };
+    return true;
+  }
+
+  async copySecretWithAutoClear(value: string, label: string): Promise<void> {
+    const clip = navigator.clipboard;
+    if (!clip || typeof clip.writeText !== "function") {
+      this.genClipboardNotice = `Clipboard is unavailable here. Use See to copy ${label.toLowerCase()} manually.`;
+      this.renderSidePanel();
+      return;
+    }
+    try {
+      await clip.writeText(value);
+    } catch {
+      this.genClipboardNotice = `Could not access clipboard. Use See to copy ${label.toLowerCase()} manually.`;
+      this.renderSidePanel();
+      return;
+    }
+    this.lastCopiedValue = value;
+    this.genClipboardNotice = `${label} copied. Clipboard will clear after 30s if unchanged.`;
+    if (this.clipboardTimer !== null) {
+      clearTimeout(this.clipboardTimer);
+    }
+    this.clipboardTimer = setTimeout(async () => {
+      try {
+        if (typeof clip.readText === "function" && (await clip.readText()) === this.lastCopiedValue) {
+          await clip.writeText("");
+          this.genClipboardNotice = "Clipboard cleared after 30s.";
+        }
+      } catch {
+        this.genClipboardNotice = "Clear your clipboard manually when finished.";
+      }
+      this.lastCopiedValue = null;
+      this.clipboardTimer = null;
+      this.renderSidePanel();
+    }, CLIPBOARD_CLEAR_MS);
+    this.renderSidePanel();
+  }
+
+  async startGeneratorSetup(): Promise<void> {
+    this.genBusy = true;
+    this.genVaultMessage = null;
+    this.genConfirmReset = false;
+    this.genConfirmDisable = false;
+    this.render();
+    try {
+      const setup = await this.api.generatorSetup(this.genEnableTotpDraft);
+      this.genSetup = setup;
+      this.genSeedMarker = setup.seedMarker;
+      await this.refreshGeneratorStatus();
+      this.genVaultMessage = {
+        kind: "ok",
+        text: setup.totpEnabled
+          ? "Generator setup created. Scan the QR code and save your recovery codes before confirming in Generate."
+          : "Generator setup created. Open Generate to confirm your journey.",
+      };
+    } catch (err) {
+      this.genVaultMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Could not start setup." };
+    }
+    this.genBusy = false;
+    this.render();
+  }
+
+  async disableGenerator(message = "Password generator turned off."): Promise<void> {
+    this.genBusy = true;
+    this.genConfirmDisable = false;
+    this.genConfirmReset = false;
+    try {
+      await this.api.generatorDisable();
+      this.genSetup = null;
+      this.genSeedMarker = null;
+      this.clearGeneratorSecret();
+      await this.refreshGeneratorStatus();
+      this.genVaultMessage = { kind: "info", text: message };
+    } catch (err) {
+      this.genVaultMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Could not turn off generator." };
+    }
+    this.genBusy = false;
+    this.render();
+  }
+
+  async exportGeneratorSettings(): Promise<void> {
+    try {
+      const bundle = await this.api.generatorExport();
+      downloadTextFile("pazzle-generator-settings.json", `${JSON.stringify(bundle, null, 2)}\n`);
+      this.genVaultMessage = { kind: "ok", text: "Exported non-secret generator settings to pazzle-generator-settings.json." };
+    } catch (err) {
+      this.genVaultMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Could not export settings." };
+    }
+    this.render();
+  }
+
+  async submitGenerate(): Promise<void> {
+    const setupPending = Boolean(this.account && this.genStatus?.status === "pending");
+    const norm = normalizeSiteInput(this.genSiteInput, this.genSiteMode);
+    if (!setupPending && !norm.ok) {
+      this.statusMessage = { kind: "warn", text: norm.message };
+      this.renderSidePanel();
+      return;
+    }
+    if (!setupPending && this.genRootHex && this.genRootConfirmed && norm.ok) {
+      this.recomputeCachedSiteOutput();
+      this.statusMessage = { kind: "ok", text: `Derived output for ${norm.normalized} (counter ${this.genCounter}) from cached session root.` };
+      this.renderSidePanel();
+      return;
+    }
+
+    const payload = this.gen.toPayload();
+    const evalRes = this.wasm.evaluateSequence({
+      ...payload,
+      tenantId: this.tenantId || "acme-corp",
+      username: this.username || "preview-user",
+    });
+    if (!evalRes.ok) {
+      this.statusMessage = { kind: "warn", text: "Place 6 to 16 moves in the palace first." };
+      this.renderSidePanel();
+      return;
+    }
+
+    this.genBusy = true;
+    this.statusMessage = { kind: "info", text: "Running blinded server evaluation and Argon2id..." };
+    this.renderSidePanel();
+
+    const inputBytes = hexToBytes(evalRes.canonicalHex);
+    try {
+      const blindSeed = new Uint8Array(64);
+      crypto.getRandomValues(blindSeed);
+      const blinded = this.wasm.oprfBlind(inputBytes, blindSeed);
+      blindSeed.fill(0);
+
+      const evaluated = await this.api.generatorEvaluate({
+        tenantId: this.tenantId,
+        username: this.username,
+        blindedElementHex: blinded.blindedHex,
+        totpCode: this.genTotpCode.trim() || undefined,
+      });
+      this.genSeedMarker = evaluated.seedMarker;
+      const oprfOutHex = this.wasm.oprfFinalize(inputBytes, blinded.stateHex, evaluated.evaluatedElementHex);
+      const rootHex = this.wasm.argon2idRoot(oprfOutHex, evaluated.userSeedHex, evaluated.kdf);
+      const siteLabel = norm.ok ? norm.normalized : "setup-check";
+      const spec = getProfileSpec(this.genProfile);
+      const derived = this.wasm.deriveSiteOutput(rootHex, siteLabel, this.genCounter, spec.code);
+
+      let confirmed = false;
+      let activated = false;
+      try {
+        const conf = await this.api.generatorConfirm({
+          tenantId: this.tenantId,
+          username: this.username,
+          attemptId: evaluated.attemptId,
+          verifierHex: derived.verifierHex,
+        });
+        confirmed = conf.confirmed;
+        activated = conf.activated;
+      } catch (confErr) {
+        if (confErr instanceof ApiError) {
+          if (confErr.details) {
+            this.lockoutInfo = {
+              isLocked: confErr.code === "GENERATOR_LOCKED",
+              remainingMs: Number(confErr.details.remainingMs ?? 0),
+              failedAttempts: Number(confErr.details.failedAttempts ?? 0),
+              nextFailureDelayMs: Number(confErr.details.nextFailureDelayMs ?? 0),
+              autoResetAtMs: typeof confErr.details.autoResetAtMs === "number" ? confErr.details.autoResetAtMs : null,
+            };
+          }
+          this.statusMessage = { kind: confErr.code === "GENERATOR_LOCKED" ? "error" : "warn", text: confErr.message };
+        } else {
+          this.statusMessage = { kind: "warn", text: "Could not confirm journey with server. Do not paste this password." };
+        }
+      }
+
+      if (confirmed) {
+        this.genRootHex = rootHex;
+        this.genRootConfirmed = true;
+        this.scheduleRootExpiry();
+        this.lockoutInfo = null;
+      } else {
+        this.genRootHex = null;
+        this.genRootConfirmed = false;
+      }
+      this.genTotpCode = "";
+      this.gen.reset();
+      this.genEval = null;
+      this.syncPlacements();
+
+      if (activated) {
+        this.genSetup = null;
+        await this.refreshGeneratorStatus();
+        const sess = await this.api.getSession();
+        this.auditEvents = sess.auditEvents;
+        this.statusMessage = {
+          kind: "ok",
+          text: `Generator active. Remember your two key-check words: ${derived.keyCheckWords[0]} · ${derived.keyCheckWords[1]}.`,
+        };
+      } else if (confirmed) {
+        this.statusMessage = {
+          kind: "ok",
+          text: `Verified. Derived password and full 256-bit BLAKE3 hash for ${siteLabel}.`,
+        };
+      }
+
+      if (norm.ok) {
+        this.genOutput = {
+          site: norm.normalized,
+          counter: this.genCounter,
+          derived,
+          confirmed,
+          revealProfile: false,
+          revealFullHash: false,
+        };
+      }
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.details) {
+          this.lockoutInfo = {
+            isLocked: err.code === "GENERATOR_LOCKED",
+            remainingMs: Number(err.details.remainingMs ?? 0),
+            failedAttempts: Number(err.details.failedAttempts ?? 0),
+            nextFailureDelayMs: Number(err.details.nextFailureDelayMs ?? 0),
+            autoResetAtMs: typeof err.details.autoResetAtMs === "number" ? err.details.autoResetAtMs : null,
+          };
+        }
+        this.statusMessage = { kind: "error", text: err.message };
+      } else {
+        this.statusMessage = { kind: "error", text: "Password generation failed." };
+      }
+    } finally {
+      inputBytes.fill(0);
+    }
+    this.genBusy = false;
+    this.renderSidePanel();
   }
 
   // ------------------------------------------------------------ legacy v1
@@ -697,7 +1044,11 @@ export class PazzleApp {
     if (!slot) {
       return;
     }
-    slot.replaceChildren(this.legacyMode ? this.buildLegacySide() : this.buildPalaceSide());
+    if (this.activeTab === "generate") {
+      slot.replaceChildren(this.buildGenerateSide());
+    } else {
+      slot.replaceChildren(this.legacyMode ? this.buildLegacySide() : this.buildPalaceSide());
+    }
     this.updateHud();
     const walkBtn = this.root.querySelector<HTMLButtonElement>("[data-role='walk-btn']");
     if (walkBtn) {
@@ -783,7 +1134,7 @@ export class PazzleApp {
       title = "Study your journey";
       subtitle = "No clock here. Leave 6 to 16 things along the route, make each one do something, then walk it a few times.";
     } else if (enrolling && this.step === "practice") {
-      title = "Practise from memory";
+      title = "Practice from memory";
       subtitle = `The things are hidden. Repeat all ${studyMoves.length} moves within 10 seconds. Turn the camera to the same views you used.`;
     } else if (enrolling) {
       title = "Enroll this journey";
@@ -796,7 +1147,7 @@ export class PazzleApp {
     const row = el("div", { class: "control-row" });
     if (enrolling && this.step === "study") {
       row.append(
-        this.button("Practise now", () => this.setStep("practice"), { primary: true, disabled: studyMoves.length < MIN_SEQUENCE_MOVES, role: "go-practice" }),
+        this.button("Practice now", () => this.setStep("practice"), { primary: true, disabled: studyMoves.length < MIN_SEQUENCE_MOVES, role: "go-practice" }),
         this.button("Undo", () => this.undo(), { disabled: studyMoves.length === 0, role: "undo" }),
         this.button("Start over", () => this.startOver(), { disabled: studyMoves.length === 0, role: "start-over" }),
       );
@@ -834,6 +1185,142 @@ export class PazzleApp {
     meter.appendChild(renderPalaceEntropy(evaluation, policy.minEffectiveBits, showStudy ? studyMoves.length : runSnap.moves.length));
     const blind = !this.isStudyVisible();
     meter.appendChild(renderPalaceMoveList(this.palaceId, blind ? runSnap.moves : studyMoves, this.useCadence, blind));
+    container.appendChild(meter);
+    return container;
+  }
+
+  private buildGenerateSide(): HTMLElement {
+    const container = el("div");
+    const palace = getPalaceById(this.palaceId);
+    const moves = this.gen.snapshot().moves;
+    const setupPending = Boolean(this.account && this.genStatus?.status === "pending");
+    const lockoutSlot = el("div", { "data-role": "lockout-slot" });
+    const lockBanner = renderLockoutBanner(this.lockoutInfo);
+    if (lockBanner) {
+      lockoutSlot.appendChild(lockBanner);
+    }
+    const panel = renderGeneratorSidePanel(
+      {
+        palaceTitle: palace.title,
+        tenantId: this.tenantId,
+        username: this.username,
+        totpCode: this.genTotpCode,
+        siteInput: this.genSiteInput,
+        siteMode: this.genSiteMode,
+        counter: this.genCounter,
+        profile: this.genProfile,
+        moveCount: moves.length,
+        minMoves: MIN_SEQUENCE_MOVES,
+        setupPending,
+        busy: this.genBusy,
+        hasCachedRoot: this.genRootHex !== null,
+        seedMarker: this.genSeedMarker,
+        statusMessage: this.statusMessage,
+        clipboardNotice: this.genClipboardNotice,
+        output: this.genOutput,
+      },
+      {
+        onTenantChange: (v) => {
+          this.tenantId = v;
+          const hadSecret = this.genOutput !== null || this.genRootHex !== null;
+          this.clearGeneratorSecret();
+          if (hadSecret) this.renderSidePanel();
+        },
+        onUsernameChange: (v) => {
+          this.username = v;
+          const hadSecret = this.genOutput !== null || this.genRootHex !== null;
+          this.clearGeneratorSecret();
+          if (hadSecret) this.renderSidePanel();
+        },
+        onTotpChange: (v) => {
+          this.genTotpCode = v;
+        },
+        onSiteChange: (v) => {
+          this.genSiteInput = v;
+          if (this.recomputeCachedSiteOutput()) {
+            const pos = Number((this.root.querySelector("#gen-site") as HTMLInputElement).selectionStart);
+            this.renderSidePanel();
+            const next = this.root.querySelector("#gen-site") as HTMLInputElement;
+            next.focus();
+            next.setSelectionRange(pos, pos);
+            return;
+          }
+          const norm = normalizeSiteInput(v, this.genSiteMode);
+          const hint = this.root.querySelector<HTMLElement>("[data-role='site-hint']");
+          if (hint) {
+            hint.textContent =
+              v.trim() === ""
+                ? this.genSiteMode === "host"
+                  ? "Scheme, port, path, and leading www. are stripped."
+                  : "Trimmed Unicode label for API tokens or notes."
+                : norm.ok
+                  ? `Derived for: ${norm.normalized}`
+                  : norm.message;
+          }
+          const btn = this.root.querySelector<HTMLButtonElement>("[data-role='gen-submit']");
+          if (btn) {
+            btn.disabled = this.genBusy || (!(this.genRootHex && this.genRootConfirmed) && this.gen.snapshot().moves.length < MIN_SEQUENCE_MOVES) || (!setupPending && !norm.ok);
+          }
+        },
+        onSiteModeChange: (mode) => {
+          this.genSiteMode = mode;
+          this.recomputeCachedSiteOutput();
+          this.renderSidePanel();
+        },
+        onCounterChange: (c) => {
+          this.genCounter = c;
+          this.recomputeCachedSiteOutput();
+          this.renderSidePanel();
+        },
+        onProfileChange: (p) => {
+          this.genProfile = p;
+          this.recomputeCachedSiteOutput();
+          this.renderSidePanel();
+        },
+        onGenerate: () => void this.submitGenerate(),
+        onUndo: () => this.undo(),
+        onStartOver: () => this.startOver(),
+        onClearOutput: () => {
+          this.clearGeneratorSecret();
+          this.statusMessage = { kind: "info", text: "Cleared derived secret and session root from memory." };
+          this.renderSidePanel();
+        },
+        onToggleRevealProfile: () => {
+          if (this.genOutput) {
+            this.genOutput = { ...this.genOutput, revealProfile: !this.genOutput.revealProfile };
+            this.renderSidePanel();
+          }
+        },
+        onToggleRevealFullHash: () => {
+          if (this.genOutput) {
+            this.genOutput = { ...this.genOutput, revealFullHash: !this.genOutput.revealFullHash };
+            this.renderSidePanel();
+          }
+        },
+        onCopy: (value, label) => void this.copySecretWithAutoClear(value, label),
+        onSave: (value, label, site, counter, suffix) => {
+          const filename = `pazzle-${safeFilenameSlug(site)}-c${counter}-${suffix}.txt`;
+          const body = [
+            `Pazzle ${this.wasm.versionString()} — ${label}`,
+            `Site: ${site}`,
+            `Counter: ${counter}`,
+            `Warning: Plain text secret. Store safely and delete when no longer needed.`,
+            "",
+            value,
+            "",
+          ].join("\n");
+          downloadTextFile(filename, body);
+          this.genClipboardNotice = `Saved ${filename}. Store safely and delete when done.`;
+          this.renderSidePanel();
+        },
+      },
+    );
+    container.append(lockoutSlot, panel);
+
+    const meter = el("section", { class: "card" });
+    meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
+    meter.appendChild(renderPalaceEntropy(this.genEval, this.policy().minEffectiveBits, moves.length));
+    meter.appendChild(renderPalaceMoveList(this.palaceId, moves, false, true));
     container.appendChild(meter);
     return container;
   }
@@ -903,6 +1390,10 @@ export class PazzleApp {
       await this.api.deleteAccount();
       this.account = null;
       this.auditEvents = [];
+      this.genStatus = null;
+      this.genSetup = null;
+      this.genSeedMarker = null;
+      this.clearGeneratorSecret();
       this.statusMessage = { kind: "info", text: "Account deleted and all sessions signed out." };
       this.activeTab = "enroll";
       this.render();
@@ -927,6 +1418,7 @@ export class PazzleApp {
     const tabs: Array<{ id: AppTab; label: string }> = [
       { id: "enroll", label: "Enroll" },
       { id: "signin", label: "Sign in" },
+      { id: "generate", label: "Generate" },
       { id: "lab", label: "Math & Lockout Lab" },
       { id: "vault", label: this.account ? "Vault (signed in)" : "Vault" },
     ];
@@ -992,6 +1484,10 @@ export class PazzleApp {
             await this.api.logout();
             this.account = null;
             this.auditEvents = [];
+            this.genStatus = null;
+            this.genSetup = null;
+            this.genSeedMarker = null;
+            this.clearGeneratorSecret();
             this.activeTab = "signin";
             this.statusMessage = { kind: "info", text: "Signed out. All sessions ended." };
             this.render();
@@ -999,6 +1495,67 @@ export class PazzleApp {
           onDeleteRequest: () => this.showDeleteDialog(),
         }),
       );
+      if (this.account && this.wasm.supportsGenerator()) {
+        main.appendChild(
+          renderGeneratorVaultCard(
+            this.wasm,
+            {
+              status: this.genStatus,
+              setup: this.genSetup,
+              enableTotpDraft: this.genEnableTotpDraft,
+              confirmDisable: this.genConfirmDisable,
+              confirmReset: this.genConfirmReset,
+              busy: this.genBusy,
+              message: this.genVaultMessage,
+            },
+            {
+              onToggleEnableTotp: (checked) => {
+                this.genEnableTotpDraft = checked;
+              },
+              onStartSetup: () => void this.startGeneratorSetup(),
+              onOpenGenerate: () => this.setTab("generate"),
+              onCancelSetup: () => void this.disableGenerator("Pending generator setup canceled."),
+              onCopyText: (value, label) => {
+                void this.copySecretWithAutoClear(value, label).then(() => {
+                  this.genVaultMessage = { kind: "info", text: this.genClipboardNotice ?? `${label} copied.` };
+                  this.render();
+                });
+              },
+              onSaveRecoveryCodes: (codes) => {
+                const body = [
+                  `Pazzle ${this.wasm.versionString()} — One-time recovery codes`,
+                  "Store in a safe place. Each code works once.",
+                  "",
+                  ...codes,
+                  "",
+                ].join("\n");
+                downloadTextFile("pazzle-recovery-codes.txt", body);
+                this.genVaultMessage = { kind: "ok", text: "Saved pazzle-recovery-codes.txt. Store it safely." };
+                this.render();
+              },
+              onExportSettings: () => void this.exportGeneratorSettings(),
+              onRequestDisable: () => {
+                this.genConfirmDisable = true;
+                this.render();
+              },
+              onConfirmDisable: () => void this.disableGenerator(),
+              onCancelDisable: () => {
+                this.genConfirmDisable = false;
+                this.render();
+              },
+              onRequestReset: () => {
+                this.genConfirmReset = true;
+                this.render();
+              },
+              onConfirmReset: () => void this.disableGenerator("Previous generator cleared. Set up a new seed below."),
+              onCancelReset: () => {
+                this.genConfirmReset = false;
+                this.render();
+              },
+            },
+          ),
+        );
+      }
       return;
     }
 
@@ -1038,7 +1595,7 @@ export class PazzleApp {
     top.appendChild(renderPalaceStrip(this.palaceId, (id) => this.selectPalace(id)));
     if (enrolling) {
       top.appendChild(renderStepBar(this.step, this.study.snapshot().moves.length >= MIN_SEQUENCE_MOVES, this.passedPayload !== null, (s) => this.setStep(s)));
-    } else {
+    } else if (this.activeTab === "signin") {
       const legacyLink = el("button", { type: "button", class: "link-btn", "data-role": "legacy-toggle" }, "Sign in with a v1 key instead");
       legacyLink.addEventListener("click", () => this.setLegacyMode(true));
       top.appendChild(legacyLink);

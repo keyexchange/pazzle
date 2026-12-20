@@ -15,6 +15,7 @@ import type {
 } from "../types.ts";
 import type { MoveTuple, ProtocolVersion, PazzleWasmEngine, WasmEntropyEvaluation } from "../wasm/loader.ts";
 import { el, formatDurationMs, formatScientificLog10, svgEl } from "./dom.ts";
+import { renderCollisionBoundsCard } from "./generatorUi.ts";
 
 /**
  * The Pazzle prism key mark, drawn inline so the header never waits on (or loses) an image
@@ -221,7 +222,7 @@ export function renderLockoutBanner(lockout: LockoutStateInfo | null): HTMLEleme
 
 /**
  * Time model from docs/mathematical-proof.md section 5 (a Fitts's law estimate, not a
- * measurement): each pointing step takes 0.45 to 0.85 s for a practised user. A v1 move is one
+ * measurement): each pointing step takes 0.45 to 0.85 s for a practiced user. A v1 move is one
  * step plus about 3 camera turns per 8 moves at 0.25 to 0.40 s each; a v2 palace move is two
  * steps (thing, then station) with action, glow and view carried over.
  */
@@ -297,7 +298,7 @@ export function renderMathLab(
       el(
         "label",
         { for: "lab-moves" },
-        `Journey length: ${moveCount} moves (about ${playTime.low.toFixed(1)} to ${playTime.high.toFixed(1)} s for a practised user)`,
+        `Journey length: ${moveCount} moves (about ${playTime.low.toFixed(1)} to ${playTime.high.toFixed(1)} s for a practiced user)`,
       ),
       moveSlider,
     ),
@@ -307,7 +308,7 @@ export function renderMathLab(
       el(
         "div",
         { class: "banner", "data-kind": "warn", "data-role": "time-warning" },
-        `Longer journeys may not fit in ${SIGN_IN_LIMIT_S} seconds; practise until you can.`,
+        `Longer journeys may not fit in ${SIGN_IN_LIMIT_S} seconds; practice until you can.`,
       ),
     );
   }
@@ -420,6 +421,9 @@ export function renderMathLab(
   }
   card.appendChild(el("div", { class: "card" }, el("h3", { class: "card-title" }, "Lockout backoff curve (failures 1 to 12)"), svg));
   card.appendChild(renderProtocolTable(wasm, useCadence));
+  if (wasm.supportsGenerator()) {
+    card.appendChild(renderCollisionBoundsCard(wasm));
+  }
   return card;
 }
 

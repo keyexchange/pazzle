@@ -10,9 +10,12 @@
 pub mod canonical;
 pub mod crypto_bridge;
 pub mod entropy;
+pub mod generator;
 pub mod lockout;
+mod wordlist;
 
 use std::cell::RefCell;
+use zeroize::Zeroize;
 
 use canonical::{
     encode_canonical, encode_palace_canonical, quantize_cadence_ms, quantize_camera_sector,
@@ -36,8 +39,8 @@ thread_local! {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn pazzle_version_packed() -> u32 {
-    // Major=2, Minor=0, Patch=0 -> 0x00020000
-    2 << 16
+    // Major=2, Minor=1, Patch=0 -> 0x00020100
+    (2 << 16) | (1 << 8)
 }
 
 #[allow(unsafe_code)]
@@ -126,9 +129,19 @@ pub extern "C" fn pazzle_input_clear() {
 pub extern "C" fn pazzle_input_push(byte: u32) {
     WASM_IN.with(|buf| {
         let mut b = buf.borrow_mut();
-        if b.len() < 4096 {
+        if b.len() < 8192 {
             b.push((byte & 0xff) as u8);
         }
+    });
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_output_clear() {
+    WASM_OUT.with(|buf| {
+        let mut b = buf.borrow_mut();
+        b.as_mut_slice().zeroize();
+        b.clear();
     });
 }
 
@@ -163,6 +176,151 @@ pub extern "C" fn pazzle_eval_payload() -> u32 {
 #[no_mangle]
 pub extern "C" fn pazzle_eval_palace_payload() -> u32 {
     run_eval(parse_and_evaluate_palace)
+}
+
+fn run_secret_eval(evaluate: fn(&[u8]) -> Result<String, u32>) -> u32 {
+    let code = run_eval(evaluate);
+    WASM_IN.with(|in_buf| {
+        let mut b = in_buf.borrow_mut();
+        b.as_mut_slice().zeroize();
+        b.clear();
+    });
+    code
+}
+
+/// Wire: [blind_seed: 64][input: rest]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_oprf_blind() -> u32 {
+    run_secret_eval(|data| {
+        if data.len() <= 64 {
+            return Err(10);
+        }
+        let mut seed = [0u8; 64];
+        seed.copy_from_slice(&data[..64]);
+        let res = generator::oprf_blind(&data[64..], seed)?;
+        Ok(format!(
+            "{{\"ok\":true,\"stateHex\":\"{}\",\"blindedHex\":\"{}\"}}",
+            to_hex(&res.state),
+            to_hex(&res.blinded)
+        ))
+    })
+}
+
+/// Wire: [seed: 32][blinded: 32][info: rest]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_oprf_evaluate() -> u32 {
+    run_secret_eval(|data| {
+        if data.len() < 64 {
+            return Err(20);
+        }
+        let evaluated = generator::oprf_evaluate(&data[..32], &data[64..], &data[32..64])?;
+        Ok(format!(
+            "{{\"ok\":true,\"evaluatedHex\":\"{}\"}}",
+            to_hex(&evaluated)
+        ))
+    })
+}
+
+/// Wire: [state_len: u16 BE][state][evaluated: 32][input: rest]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_oprf_finalize() -> u32 {
+    run_secret_eval(|data| {
+        if data.len() < 2 {
+            return Err(30);
+        }
+        let state_len = u16::from_be_bytes([data[0], data[1]]) as usize;
+        if 2 + state_len + 32 >= data.len() {
+            return Err(30);
+        }
+        let state = &data[2..2 + state_len];
+        let evaluated = &data[2 + state_len..2 + state_len + 32];
+        let input = &data[2 + state_len + 32..];
+        let out = generator::oprf_finalize(input, state, evaluated)?;
+        Ok(format!("{{\"ok\":true,\"oprfOutHex\":\"{}\"}}", to_hex(&out)))
+    })
+}
+
+/// Wire: [m_cost: u32 BE][t_cost: u32 BE][p_cost: u32 BE][salt_len: u8][salt][password: rest]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_argon2id() -> u32 {
+    run_secret_eval(|data| {
+        if data.len() < 13 {
+            return Err(40);
+        }
+        let m_cost = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+        let t_cost = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+        let p_cost = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+        let salt_len = data[12] as usize;
+        if 13 + salt_len >= data.len() {
+            return Err(40);
+        }
+        let root =
+            generator::argon2id_root(&data[13 + salt_len..], &data[13..13 + salt_len], m_cost, t_cost, p_cost)?;
+        Ok(format!("{{\"ok\":true,\"rootHex\":\"{}\"}}", to_hex(&root)))
+    })
+}
+
+/// Wire: [root: 32][counter: u32 BE][profile_code: u8][site_utf8: rest]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_derive() -> u32 {
+    run_secret_eval(|data| {
+        if data.len() <= 37 {
+            return Err(51);
+        }
+        let root = &data[..32];
+        let counter = u32::from_be_bytes([data[32], data[33], data[34], data[35]]);
+        let profile = generator::OutputProfile::from_code(data[36])?;
+        let d = generator::derive_site_output(root, &data[37..], counter, profile)?;
+        Ok(format!(
+            "{{\"ok\":true,\"profile\":\"{}\",\"output\":\"{}\",\"fullBlake3Hex\":\"{}\",\"profileBits\":{:.2},\"truncatedWarning\":{},\"keyCheckWords\":[\"{}\",\"{}\"],\"keyCheckHex\":\"{}\",\"verifierHex\":\"{}\"}}",
+            d.profile,
+            generator::json_escape(&d.output),
+            d.full_blake3_hex,
+            d.profile_bits,
+            d.truncated_warning,
+            d.key_check_words[0],
+            d.key_check_words[1],
+            d.key_check_hex,
+            d.verifier_hex,
+        ))
+    })
+}
+
+/// Wire: [user_seed: 32]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_seed_marker() -> u32 {
+    run_secret_eval(|data| {
+        let m = generator::derive_seed_marker(data)?;
+        Ok(format!(
+            "{{\"ok\":true,\"palaceId\":{},\"itemId\":{},\"tintId\":{},\"startStation\":{},\"endStation\":{},\"tagHex\":\"{}\"}}",
+            m.palace_id, m.item_id, m.tint_id, m.start_station, m.end_station, m.tag_hex
+        ))
+    })
+}
+
+/// Wire: [utf8_text]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_qr() -> u32 {
+    run_secret_eval(|data| {
+        let qr = generator::encode_qr_matrix(data)?;
+        Ok(format!(
+            "{{\"ok\":true,\"width\":{},\"modules\":\"{}\"}}",
+            qr.width, qr.modules
+        ))
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn pazzle_gen_birthday_log10(n_log10: f64, bits: f64) -> f64 {
+    generator::birthday_bound_log10(n_log10, bits)
 }
 
 fn run_eval(evaluate: fn(&[u8]) -> Result<String, u32>) -> u32 {
@@ -308,5 +466,7 @@ fn report_json(commitment_hex: &str, canonical_hex: &str, report: &EntropyReport
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_generator;
 #[cfg(test)]
 mod tests_palace;

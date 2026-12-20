@@ -1,4 +1,4 @@
-# API and wire protocol reference (`v2.0.0`)
+# API and wire protocol reference (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -98,16 +98,17 @@ Returns service health, the SemVer version, the loaded WASM core version, the st
 ```json
 {
   "status": "ok",
-  "version": "2.0.0",
-  "wasmCoreVersion": "2.0.0",
+  "version": "2.1.0",
+  "wasmCoreVersion": "2.1.0",
   "statesPerMove": 4608,
   "palaceStatesPerMove": 110592,
   "protocols": [1, 2],
+  "generator": true,
   "accountsEnrolled": 1
 }
 ```
 
-`statesPerMove` is the protocol 1 value (kept for older clients); `palaceStatesPerMove` is the protocol 2 value. Both are read from the WASM at request time.
+`statesPerMove` is the protocol 1 value (kept for older clients); `palaceStatesPerMove` is the protocol 2 value. Both are read from the WASM at request time. `generator` is `true` when the password generator is enabled; the Cloudflare Pages runtime also includes `runtime` (`"cloudflare-pages-d1"`), `signInKdf` (`"pbkdf2-sha256-100000"`), and `generatorKdf` (`"client-argon2id-65536-3-1"`).
 
 ### `GET /api/csrf`
 
@@ -175,7 +176,7 @@ Revokes all sessions, logs `ACCOUNT_DELETED` and removes the account row.
 
 | Export | Protocol | Purpose |
 |---|---|---|
-| `pazzle_version_packed` | both | `0x00020000` for 2.0.0 |
+| `pazzle_version_packed` | both | `0x00020100` for 2.1.0 |
 | `pazzle_states_per_move`, `pazzle_combinatorial_bits(k, cadence)` | 1 | 4,608 and the protocol 1 ceiling |
 | `pazzle_palace_states_per_move`, `pazzle_palace_combinatorial_bits(k, cadence)` | 2 | 110,592 and the protocol 2 ceiling |
 | `pazzle_eval_payload` | 1 | Validate, canonicalize, commit and score a protocol 1 payload |
@@ -185,3 +186,20 @@ Revokes all sessions, logs `ACCOUNT_DELETED` and removes the account row.
 | `pazzle_input_clear`, `pazzle_input_push`, `pazzle_output_len`, `pazzle_output_byte` | both | Byte-buffer ABI with no pointers |
 
 The TypeScript wrapper is `src/wasm/loader.ts`: `statesPerMove(protocol)`, `combinatorialBits(k, useCadence, protocol)` and `evaluateSequence({ protocol: 2, ... })`.
+
+## Password generator endpoints (`v2.1.0`)
+
+All `POST` endpoints require the double-submit CSRF cookie and `X-CSRF-Token` header. Unlike the auth routes (which default an omitted `tenantId` to `"default-org"`), `/api/generator/evaluate` and `/api/generator/confirm` require `tenantId` to be supplied explicitly (an omitted value is normalized to `""` and will not match an account under `"default-org"`).
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/generator/status` | Session | Returns generator status (`none`, `pending`, `active`), `totpEnabled`, `userSeedHex`, `seedMarker`, `kdf`, `recoveryCodesRemaining`, and separate `lockout` state |
+| `POST` | `/api/generator/setup` | Session + CSRF | Body `{ "enableTotp": boolean }`. Creates `user_seed`, encrypted `oprf_seed`, and optionally a TOTP secret (`otpauthUri`, `totpSecretBase32`) plus 8 one-time recovery codes. State starts as `pending` |
+| `POST` | `/api/generator/evaluate` | CSRF | Body `{ "tenantId", "username", "blindedElementHex", "totpCode?" }`. Enforces rate limit, lockout, and (when enabled) server-side TOTP or recovery code before returning `{ "attemptId", "evaluatedElementHex", "userSeedHex", "seedMarker", "kdf" }`. Returns deterministic decoys for unknown or unconfigured accounts |
+| `POST` | `/api/generator/confirm` | CSRF | Body `{ "tenantId", "username", "attemptId", "verifierHex" }`. Consumes `attemptId`. In setup mode (owning session required), activates the generator. In active mode, resets the lockout counter on match or retains the failure on mismatch |
+| `GET` | `/api/generator/export` | Session | Returns non-secret JSON settings bundle (`userSeedHex`, `seedMarker`, `kdf`, recovery note); omits journey, TOTP secret, and `oprf_seed` |
+| `POST` | `/api/generator/disable` | Session + CSRF | Deletes generator configuration, pending attempts, and recovery codes |
+
+### WASM generator exports (`v2.1.0`, `0x00020100`)
+
+All generator exports reuse the zero-pointer `WASM_IN` / `WASM_OUT` buffers, wipe `WASM_IN` immediately after execution, and expose `pazzle_output_clear` for caller wiping: `pazzle_gen_oprf_blind`, `pazzle_gen_oprf_evaluate`, `pazzle_gen_oprf_finalize`, `pazzle_gen_argon2id`, `pazzle_gen_derive`, `pazzle_gen_seed_marker`, `pazzle_gen_qr`, and `pazzle_gen_birthday_log10`.

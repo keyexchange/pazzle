@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AccountRecord,
   AuditEventRecord,
+  GeneratorAttemptRecord,
+  GeneratorConfigRecord,
   LockoutProfileId,
   SessionRecord,
 } from "./types.ts";
@@ -60,6 +62,61 @@ interface AuditRow {
   event_type: AuditEventRecord["eventType"];
   detail_json: string;
   created_at_ms: number;
+}
+
+interface GeneratorConfigRow {
+  account_id: string;
+  tenant_id: string;
+  username: string;
+  status: "pending" | "active";
+  user_seed_hex: string;
+  oprf_seed_enc: string;
+  verifier_hmac_hex: string | null;
+  kdf_memory: number;
+  kdf_passes: number;
+  kdf_parallelism: number;
+  totp_enabled: number;
+  totp_secret_enc: string | null;
+  totp_last_step: number;
+  failed_attempts: number;
+  locked_until_ms: number;
+  last_failure_ms: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+interface GeneratorAttemptRow {
+  attempt_id: string;
+  account_id: string;
+  tenant_id: string;
+  username: string;
+  is_setup: number;
+  expires_at_ms: number;
+  consumed: number;
+  created_at_ms: number;
+}
+
+function mapGeneratorConfig(row: GeneratorConfigRow): GeneratorConfigRecord {
+  return {
+    accountId: row.account_id,
+    tenantId: row.tenant_id,
+    username: row.username,
+    status: row.status,
+    userSeedHex: row.user_seed_hex,
+    oprfSeedEnc: row.oprf_seed_enc,
+    verifierHmacHex: row.verifier_hmac_hex,
+    kdfMemory: row.kdf_memory,
+    kdfPasses: row.kdf_passes,
+    kdfParallelism: row.kdf_parallelism,
+    totpEnabled: row.totp_enabled === 1,
+    totpSecretEnc: row.totp_secret_enc,
+    totpLastStep: row.totp_last_step,
+    failedAttempts: row.failed_attempts,
+    lockedUntilMs: row.locked_until_ms,
+    lastFailureMs: row.last_failure_ms,
+    createdAtMs: row.created_at_ms,
+    updatedAtMs: row.updated_at_ms,
+  };
 }
 
 function mapAccount(row: AccountRow): AccountRecord {
@@ -174,6 +231,53 @@ export class PazzleStore {
 
       CREATE INDEX IF NOT EXISTS idx_audit_account ON audit_events(account_id, created_at_ms DESC);
       CREATE INDEX IF NOT EXISTS idx_sessions_account ON sessions(account_id);
+
+      CREATE TABLE IF NOT EXISTS generator_configs (
+        account_id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        user_seed_hex TEXT NOT NULL,
+        oprf_seed_enc TEXT NOT NULL,
+        verifier_hmac_hex TEXT,
+        kdf_memory INTEGER NOT NULL DEFAULT 65536,
+        kdf_passes INTEGER NOT NULL DEFAULT 3,
+        kdf_parallelism INTEGER NOT NULL DEFAULT 1,
+        totp_enabled INTEGER NOT NULL DEFAULT 0,
+        totp_secret_enc TEXT,
+        totp_last_step INTEGER NOT NULL DEFAULT -1,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until_ms INTEGER NOT NULL DEFAULT 0,
+        last_failure_ms INTEGER NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        UNIQUE(tenant_id, username),
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS generator_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        is_setup INTEGER NOT NULL DEFAULT 0,
+        expires_at_ms INTEGER NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS generator_recovery_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id TEXT NOT NULL,
+        code_hmac_hex TEXT NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0,
+        consumed_at_ms INTEGER,
+        created_at_ms INTEGER NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_gen_recovery_account ON generator_recovery_codes(account_id, consumed);
     `);
     this.migrateSchema();
   }
@@ -427,5 +531,174 @@ export class PazzleStore {
   countAccounts(): number {
     const row = this.db.prepare("SELECT COUNT(*) AS cnt FROM accounts").get() as { cnt: number };
     return row.cnt;
+  }
+
+  upsertGeneratorConfig(config: GeneratorConfigRecord): void {
+    this.db.prepare("DELETE FROM generator_attempts WHERE account_id = ?").run(config.accountId);
+    this.db.prepare(`
+      INSERT INTO generator_configs (
+        account_id, tenant_id, username, status, user_seed_hex, oprf_seed_enc,
+        verifier_hmac_hex, kdf_memory, kdf_passes, kdf_parallelism,
+        totp_enabled, totp_secret_enc, totp_last_step,
+        failed_attempts, locked_until_ms, last_failure_ms,
+        created_at_ms, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET
+        status = excluded.status,
+        user_seed_hex = excluded.user_seed_hex,
+        oprf_seed_enc = excluded.oprf_seed_enc,
+        verifier_hmac_hex = excluded.verifier_hmac_hex,
+        kdf_memory = excluded.kdf_memory,
+        kdf_passes = excluded.kdf_passes,
+        kdf_parallelism = excluded.kdf_parallelism,
+        totp_enabled = excluded.totp_enabled,
+        totp_secret_enc = excluded.totp_secret_enc,
+        totp_last_step = excluded.totp_last_step,
+        failed_attempts = excluded.failed_attempts,
+        locked_until_ms = excluded.locked_until_ms,
+        last_failure_ms = excluded.last_failure_ms,
+        updated_at_ms = excluded.updated_at_ms
+    `).run(
+      config.accountId,
+      config.tenantId,
+      config.username,
+      config.status,
+      config.userSeedHex,
+      config.oprfSeedEnc,
+      config.verifierHmacHex,
+      config.kdfMemory,
+      config.kdfPasses,
+      config.kdfParallelism,
+      config.totpEnabled ? 1 : 0,
+      config.totpSecretEnc,
+      config.totpLastStep,
+      config.failedAttempts,
+      config.lockedUntilMs,
+      config.lastFailureMs,
+      config.createdAtMs,
+      config.updatedAtMs,
+    );
+  }
+
+  findGeneratorConfigByAccountId(accountId: string): GeneratorConfigRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM generator_configs WHERE account_id = ? LIMIT 1")
+      .get(accountId) as GeneratorConfigRow | undefined;
+    return row ? mapGeneratorConfig(row) : null;
+  }
+
+  findGeneratorConfigByUsername(tenantId: string, username: string): GeneratorConfigRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM generator_configs WHERE tenant_id = ? AND username = ? LIMIT 1")
+      .get(tenantId, username) as GeneratorConfigRow | undefined;
+    return row ? mapGeneratorConfig(row) : null;
+  }
+
+  updateGeneratorLockout(
+    accountId: string,
+    failedAttempts: number,
+    lockedUntilMs: number,
+    lastFailureMs: number,
+    updatedAtMs: number,
+  ): void {
+    this.db
+      .prepare(
+        "UPDATE generator_configs SET failed_attempts = ?, locked_until_ms = ?, last_failure_ms = ?, updated_at_ms = ? WHERE account_id = ?",
+      )
+      .run(failedAttempts, lockedUntilMs, lastFailureMs, updatedAtMs, accountId);
+  }
+
+  updateGeneratorTotpStep(accountId: string, step: number, updatedAtMs: number): void {
+    this.db
+      .prepare("UPDATE generator_configs SET totp_last_step = ?, updated_at_ms = ? WHERE account_id = ?")
+      .run(step, updatedAtMs, accountId);
+  }
+
+  activateGeneratorConfig(accountId: string, verifierHmacHex: string, updatedAtMs: number): void {
+    this.db
+      .prepare(
+        "UPDATE generator_configs SET status = 'active', verifier_hmac_hex = ?, failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE account_id = ?",
+      )
+      .run(verifierHmacHex, updatedAtMs, accountId);
+  }
+
+  deleteGeneratorConfig(accountId: string): void {
+    this.db.prepare("DELETE FROM generator_attempts WHERE account_id = ?").run(accountId);
+    this.db.prepare("DELETE FROM generator_recovery_codes WHERE account_id = ?").run(accountId);
+    this.db.prepare("DELETE FROM generator_configs WHERE account_id = ?").run(accountId);
+  }
+
+  replaceRecoveryCodes(accountId: string, hmacHexList: readonly string[], nowMs: number): void {
+    this.db.prepare("DELETE FROM generator_recovery_codes WHERE account_id = ?").run(accountId);
+    const stmt = this.db.prepare(
+      "INSERT INTO generator_recovery_codes (account_id, code_hmac_hex, consumed, created_at_ms) VALUES (?, ?, 0, ?)",
+    );
+    for (const h of hmacHexList) {
+      stmt.run(accountId, h, nowMs);
+    }
+  }
+
+  countRemainingRecoveryCodes(accountId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM generator_recovery_codes WHERE account_id = ? AND consumed = 0")
+      .get(accountId) as { cnt: number };
+    return row.cnt;
+  }
+
+  consumeRecoveryCode(accountId: string, codeHmacHex: string, nowMs: number): boolean {
+    const row = this.db
+      .prepare(
+        "SELECT id FROM generator_recovery_codes WHERE account_id = ? AND code_hmac_hex = ? AND consumed = 0 LIMIT 1",
+      )
+      .get(accountId, codeHmacHex) as { id: number } | undefined;
+    if (!row) {
+      return false;
+    }
+    const info = this.db
+      .prepare("UPDATE generator_recovery_codes SET consumed = 1, consumed_at_ms = ? WHERE id = ? AND consumed = 0")
+      .run(nowMs, row.id);
+    return info.changes === 1;
+  }
+
+  createGeneratorAttempt(attempt: Omit<GeneratorAttemptRecord, "consumed">): void {
+    this.db
+      .prepare(
+        "INSERT INTO generator_attempts (attempt_id, account_id, tenant_id, username, is_setup, expires_at_ms, consumed, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+      )
+      .run(
+        attempt.attemptId,
+        attempt.accountId,
+        attempt.tenantId,
+        attempt.username,
+        attempt.isSetup ? 1 : 0,
+        attempt.expiresAtMs,
+        attempt.createdAtMs,
+      );
+  }
+
+  consumeGeneratorAttempt(
+    attemptId: string,
+    tenantId: string,
+    username: string,
+    nowMs: number,
+  ): GeneratorAttemptRecord | null {
+    const row = this.db
+      .prepare(
+        "UPDATE generator_attempts SET consumed = 1 WHERE attempt_id = ? AND tenant_id = ? AND username = ? AND consumed = 0 AND expires_at_ms >= ? RETURNING *",
+      )
+      .get(attemptId, tenantId, username, nowMs) as GeneratorAttemptRow | undefined;
+    if (!row) {
+      return null;
+    }
+    return {
+      attemptId: row.attempt_id,
+      accountId: row.account_id,
+      tenantId: row.tenant_id,
+      username: row.username,
+      isSetup: row.is_setup === 1,
+      expiresAtMs: row.expires_at_ms,
+      consumed: true,
+      createdAtMs: row.created_at_ms,
+    };
   }
 }

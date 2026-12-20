@@ -1,4 +1,4 @@
-# Pazzle threat model (`v2.0.0`)
+# Pazzle threat model (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -47,3 +47,19 @@ A memory-palace journey is shown on screen while you perform it: the camera move
 - `TODO(security)`: Server-side blocklist of common journeys and sequences (for example a salted Bloom filter of walk-order patterns and demo sequences) next to the effective-entropy floor.
 - `TODO(security)`: Prompt protocol 1 accounts to rotate to a palace journey.
 - `TODO(security)`: Behind TLS 1.3, set `PAZZLE_SECURE_COOKIES=1` for `Secure` cookies with the `__Host-` prefix (or `__Secure-` scoped to the base path when `PAZZLE_BASE_PATH` is set) and load `PAZZLE_PEPPER_KEY` / `PAZZLE_ENC_KEY` from a hardware KMS instead of local key files.
+
+## Password generator and TOTP threats (`v2.1.0`)
+
+See [ADR-0006](adr/ADR-0006-key-derivation.md) for the full design. Key controls and residual risks:
+
+| Threat | Control | Residual risk |
+|---|---|---|
+| Fast offline guessing of a leaked site hash | Server-assisted RFC 9497 OPRF (`ristretto255-SHA512`) + client Argon2id (`64 MiB`, `3` passes, `p = 1`) salted with persistent 256-bit `user_seed` | If an attacker steals `oprf_seed`, `PAZZLE_ENC_KEY`, `verifier_hmac`, and `PAZZLE_PEPPER_KEY`, weak journeys can be guessed offline at Argon2id cost per guess |
+| Rainbow tables across accounts | Unique per-account 256-bit `user_seed` and unique per-account encrypted `oprf_seed` | None for distinct accounts; users should keep the same seed per account |
+| Unconfirmed OPRF oracle probing | Every active `/api/generator/evaluate` counts immediately as a failure until `/api/generator/confirm` supplies the matching verifier HMAC | Bounded by the separate generator exponential lockout and per-IP rate limit (120 req/min) |
+| Client-side TOTP bypass | RFC 6238 SHA-1 TOTP (6 digits, 30 s, ±1 step) is verified on the server **before** evaluating the OPRF; accepted steps are persisted (`totp_last_step`) to reject replay | Returning `401 TOTP_REQUIRED` when `totpCode` is omitted reveals that TOTP is enabled on that account |
+| Lost authenticator device | 8 one-time recovery codes (`XXXX-XXXX-XXXX`), shown once, stored only as HMAC-SHA256 hashes, consumed atomically | Losing both phone and recovery codes prevents derivation |
+| Account enumeration on generator | Unknown accounts, unconfigured accounts, and pending setups without the owning session receive deterministic decoy seeds and decoy OPRF outputs | Locked accounts (`429 GENERATOR_LOCKED`), `401 TOTP_REQUIRED`, and `/confirm` `details` fields distinguish an existing active/locked generator from a decoy |
+| Phishing | Pasted passwords are not origin-bound | Users must verify the browser address bar before pasting |
+| Server operator seeing generator journey | Client blinds the canonical journey before calling `/api/generator/evaluate` | Choose a different journey for the generator than for sign-in (which transmits the sign-in journey to `/api/verify`) |
+| Cloudflare Workers CPU/memory limits | Sign-in verifiers on Cloudflare Pages use WebCrypto `PBKDF2-SHA256` (`100,000` iterations) with server pepper; generator Argon2id stays client-side | Lower offline cost per guess on a stolen sign-in verifier than Node.js Argon2id; use high-entropy journeys and enable TOTP on the generator |

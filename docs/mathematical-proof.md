@@ -1,4 +1,4 @@
-# Mathematical security proof and combinatorial validation (`v2.0.0`)
+# Mathematical security proof and combinatorial validation (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -15,8 +15,8 @@ Every number in the tables below was printed by the table generator (`make math-
 
 <!-- gen:provenance:start -->
 - Command: `make math-tables` (or `make math-tables-write` to refresh this document)
-- WASM file: `public/wasm/pazzle_core.wasm` (74,394 bytes), core version `2.0.0`
-- WASM SHA-256: `7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95`
+- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.1.0`
+- WASM SHA-256: `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`
 - Monte Carlo seed: `20261220` (mulberry32), 10,000 trials per cohort, tenant `acme`, user `mc.user`
 <!-- gen:provenance:end -->
 
@@ -419,3 +419,15 @@ make math-tables-write
 ```
 
 If the WASM SHA-256 printed in section 0 differs from `shasum -a 256 public/wasm/pazzle_core.wasm`, the tables are stale: rerun the command.
+
+## 6. Password generator collision bounds (`v2.1.0`)
+
+For `n` independently distributed outputs of `b` bits, the birthday bound upper-bounds the probability that any two outputs collide by `P <= n^2 / 2^(b + 1)` (computed live by `pazzle_gen_birthday_log10` in the Math & Lockout Lab).
+
+| Format | Bits (`b`) | `n = 10^9` | `n = 10^12` | `n = 10^15` | `n = 10^18` |
+|---|---:|---:|---:|---:|---:|
+| Full BLAKE3 (`hex64` / `b64url43`) | `256.0` | `4.32 × 10^-60` | `4.32 × 10^-54` | `4.32 × 10^-48` | `4.32 × 10^-42` |
+| Strong mixed (`strong32`) | `209.7` | `3.62 × 10^-46` | `3.62 × 10^-40` | `3.62 × 10^-34` | `3.62 × 10^-28` |
+| Letters and digits (`alnum20`) | `119.1` | `7.10 × 10^-19` | `7.10 × 10^-13` | `7.10 × 10^-7` | `7.10 × 10^-1` |
+
+Collisions between users or sites are negligible at 256 bits even across a quintillion outputs (`10^18`). Guessing a weak journey is the real threat; see [ADR-0006](adr/ADR-0006-key-derivation.md) and [the threat model](threat-model.md).

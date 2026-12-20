@@ -11,9 +11,9 @@
     <meta name="author" content="Prof Ash (ash@keyexchange.org)" />
     <meta
       name="description"
-      content="Pazzle 2.0.0 documentation: sign in with a short memorized 3D journey instead of a typed password. How it works, the math, lockout and the API."
+      content="Pazzle 2.1.0 documentation: sign in with a short memorized 3D journey or derive site-specific 256-bit BLAKE3 passwords. How it works, the math, lockout and the API."
     />
-    <title>Pazzle 2.0.0 documentation</title>
+    <title>Pazzle 2.1.0 documentation</title>
     <link rel="stylesheet" href="./styles.css" />
     <script src="./app.js" defer></script>
   </head>
@@ -63,10 +63,10 @@
 
     <main id="main" class="doc-main" tabindex="-1">
       <section id="tldr" class="tldr-card" aria-labelledby="tldr-title">
-        <p class="eyebrow"><span class="status-pill">Prototype</span> Runs locally on your machine</p>
+        <p class="eyebrow"><span class="status-pill">Prototype</span> Runs locally or at pazzle.org</p>
         <h1 id="tldr-title">Sign in with a short memorized journey instead of a typed password</h1>
         <p class="lead">
-          Pazzle is a local prototype. Instead of typing a password, you pick a place and perform a short sequence
+          Pazzle is an open-source research prototype that runs locally on your machine or on Cloudflare Pages at pazzle.org. Instead of typing a password, you pick a place and perform a short sequence
           of 6 to 16 moves in a 3D scene, then repeat it within 10 seconds to sign in. A palace move needs two pointing
           steps, so by an estimate (not a measurement) a practiced 6-move journey takes about 5 to 10 seconds and longer
           journeys may not fit without practice. The browser and the server use
@@ -443,7 +443,7 @@ npm run server
           <summary>Limits to keep in mind</summary>
           <div class="panel-body">
             <ul>
-              <li>This is a prototype for local use. It has not been audited or tested with real users.</li>
+              <li>This is an open-source research prototype. It has not had an outside security audit or a study with real users.</li>
               <li>Someone who films the screen while you sign in may be able to replay the journey.</li>
               <li>Human-chosen journeys are weaker than the uniform numbers above; see the caveat in the math section.</li>
               <li>
@@ -511,15 +511,16 @@ npm run server
             <h3 class="sub-title">Health response</h3>
             <div class="table-scroll">
               <table>
-                <thead><tr><th scope="col">Field</th><th scope="col">Value in 2.0.0</th></tr></thead>
+                <thead><tr><th scope="col">Field</th><th scope="col">Value in 2.1.0</th></tr></thead>
                 <tbody>
                   <tr><td><code>status</code></td><td><code>"ok"</code></td></tr>
-                  <tr><td><code>version</code></td><td><code>"2.0.0"</code></td></tr>
-                  <tr><td><code>wasmCoreVersion</code></td><td>Version reported by the loaded core, <code>"2.0.0"</code> for this build</td></tr>
+                  <tr><td><code>version</code></td><td><code>"2.1.0"</code></td></tr>
+                  <tr><td><code>wasmCoreVersion</code></td><td>Version reported by the loaded core, <code>"2.1.0"</code> for this build</td></tr>
                   <tr><td><code>statesPerMove</code></td><td class="tabular"><code>4608</code></td></tr>
                   <tr><td><code>palaceStatesPerMove</code></td><td class="tabular"><code>110592</code></td></tr>
                   <tr><td><code>protocols</code></td><td><code>[1, 2]</code></td></tr>
-                  <tr><td><code>accountsEnrolled</code></td><td>Number of accounts in the local database</td></tr>
+                  <tr><td><code>generator</code></td><td><code>true</code> when the password generator is enabled (Cloudflare Pages also reports <code>runtime</code>, <code>signInKdf</code>, and <code>generatorKdf</code>)</td></tr>
+                  <tr><td><code>accountsEnrolled</code></td><td>Number of accounts in the configured database</td></tr>
                 </tbody>
               </table>
             </div>
@@ -627,8 +628,8 @@ then k x 6  locus, item, action, view, tint, cadence</code></pre>
           <div class="panel-body">
             <ul>
               <li>Command: <code>make math-tables</code></li>
-              <li>Core: <code>public/wasm/pazzle_core.wasm</code>, 74,394 bytes, version 2.0.0</li>
-              <li>SHA-256: <code class="break">7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95</code></li>
+              <li>Core: <code>public/wasm/pazzle_core.wasm</code>, 206,559 bytes (81,638 bytes gzipped), version 2.1.0</li>
+              <li>SHA-256: <code class="break">b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18</code></li>
               <li>Monte Carlo seed 20261220 (mulberry32), 10,000 trials per cohort</li>
             </ul>
             <h3 class="sub-title">Cross-checks run by the generator</h3>
@@ -644,6 +645,7 @@ then k x 6  locus, item, action, view, tint, cadence</code></pre>
               <li><code>ADR-0002</code> Cryptographic persistence: built-in SQLite in WAL mode, Argon2id verifiers, AES-256-GCM metadata, HttpOnly sessions.</li>
               <li><code>ADR-0003</code> Lockout and entropy model: ceiling plus bias-adjusted effective entropy, with exponential lockout and quiet-window reset.</li>
               <li><code>ADR-0004</code> Memory-palace journeys: protocol 2 added next to protocol 1, with 10 palaces, 24 stations and 24 things per palace.</li>
+              <li><code>ADR-0006</code> Password generator: RFC 9497 OPRF, client Argon2id (64 MiB), BLAKE3 per-site derivation, optional server-enforced Google Authenticator TOTP, and Cloudflare Pages D1 adapter.</li>
             </ul>
           </div>
         </details>
@@ -657,7 +659,7 @@ src/                  TypeScript browser app, Three.js scenes, WebAssembly loade
 public/               Static assets and wasm/pazzle_core.wasm
 containers/           Podman image for building and testing the Rust core
 docs/                 Guides, mathematical proof, threat model
-docs/adr/             Architecture decision records 0001 to 0004
+docs/adr/             Architecture decision records 0001 to 0004 and 0006
 docs/tools/           Math table generator and its saved output
 docs/site/            This page
 tests/                Unit, functional, regression and security tests</code></pre>
@@ -667,7 +669,7 @@ tests/                Unit, functional, regression and security tests</code></pr
     </main>
 
     <footer class="doc-footer">
-      <p>Pazzle 2.0.0 · Prof Ash (ash@keyexchange.org) · MIT License · Prototype, not for production use</p>
+      <p>Pazzle 2.1.0 · Prof Ash (ash@keyexchange.org) · MIT License · pazzle.org</p>
     </footer>
   </body>
 </html>

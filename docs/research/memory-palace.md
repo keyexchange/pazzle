@@ -130,7 +130,7 @@ not lab evidence.
 
 Athletes keep many prepared journeys and reuse them. Dresler et al. (2017) describe the lab
 version: trainees learned one loci route at the institute, built three more at home in the
-first two weeks, and then practised word and image lists on those four routes. Their training
+first two weeks, and then practiced word and image lists on those four routes. Their training
 plans told them which route to use each day so that all routes were used equally and the
 previous day's list would interfere less.
 
@@ -275,7 +275,7 @@ The design choices refer to [ADR-0004](../adr/ADR-0004-memory-palace-protocol-v2
 |---|---|---|
 | Stations are visited in walk order | Stations may be visited in any order | Forcing walk order would cut the station field to C(24, k) choices and make guessing easier. The walk is offered as a guide and the estimator discounts it (ADR-0004, option 4) |
 | Two or three images per locus | One thing per station per move | Each move must be a single, checkable step in the sign-in sequence; stacking images would make moves ambiguous |
-| Spaced review over days and weeks | No spaced-review scheduler | Pazzle does not schedule reminders or store practice history; people can practise again whenever they like |
+| Spaced review over days and weeks | No spaced-review scheduler | Pazzle does not schedule reminders or store practice history; people can practice again whenever they like |
 | Competition disciplines (numbers, binary, cards) and number systems (Major, Dominic, Ben, PAO) | Not offered | Pazzle is a sign-in method, not a memory-competition trainer |
 | Bizarreness for its own sake | Ordinary things in fitting places, with action, tint and view as the variable details | Bizarreness helps mainly in mixed lists; a whole journey of strange images would not get a uniform boost |
 | Claims of better recall | None made | No Pazzle user study has been run. The research above supports the method in general, not Pazzle in particular |

@@ -2,6 +2,38 @@ import type { MoveTuple, PalaceMove, ProtocolVersion, WasmLockoutPolicy } from "
 
 export type LockoutProfileId = "enterprise" | "strict" | "interactive";
 
+export interface GeneratorConfigRecord {
+  accountId: string;
+  tenantId: string;
+  username: string;
+  status: "pending" | "active";
+  userSeedHex: string;
+  oprfSeedEnc: string;
+  verifierHmacHex: string | null;
+  kdfMemory: number;
+  kdfPasses: number;
+  kdfParallelism: number;
+  totpEnabled: boolean;
+  totpSecretEnc: string | null;
+  totpLastStep: number;
+  failedAttempts: number;
+  lockedUntilMs: number;
+  lastFailureMs: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface GeneratorAttemptRecord {
+  attemptId: string;
+  accountId: string;
+  tenantId: string;
+  username: string;
+  isSetup: boolean;
+  expiresAtMs: number;
+  consumed: boolean;
+  createdAtMs: number;
+}
+
 export interface LockoutProfile extends WasmLockoutPolicy {
   id: LockoutProfileId;
   label: string;
@@ -59,7 +91,13 @@ export interface AuditEventRecord {
     | "ROTATE_SEQUENCE"
     | "POLICY_UPDATE"
     | "LOGOUT"
-    | "ACCOUNT_DELETED";
+    | "ACCOUNT_DELETED"
+    | "GENERATOR_SETUP"
+    | "GENERATOR_ACTIVATED"
+    | "GENERATOR_DISABLED"
+    | "GENERATOR_FAIL"
+    | "GENERATOR_LOCKOUT"
+    | "GENERATOR_RECOVERY_USED";
   detailJson: string;
   createdAtMs: number;
 }

@@ -20,7 +20,7 @@ export interface PracticeResult {
   firstWrong: number | null;
   /** Which parts of that move differ (empty when the move is missing or extra). */
   fields: PalaceField[];
-  /** Plain sentence for the person practising. */
+  /** Plain sentence for the person practicing. */
   message: string;
 }
 

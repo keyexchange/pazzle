@@ -69,7 +69,7 @@ export function renderStationPicker(palaceId: number, onPlace: (station: number)
 export function renderStepBar(step: FlowStep, canPractice: boolean, practicePassed: boolean, onStep: (s: FlowStep) => void): HTMLElement {
   const steps: Array<{ id: FlowStep; label: string; hint: string; enabled: boolean }> = [
     { id: "study", label: "1. Study", hint: "Build the journey at your own pace", enabled: true },
-    { id: "practice", label: "2. Practise", hint: "Things hidden, 10 seconds", enabled: canPractice },
+    { id: "practice", label: "2. Practice", hint: "Things hidden, 10 seconds", enabled: canPractice },
     { id: "enroll", label: "3. Enroll", hint: "Save it to your account", enabled: practicePassed },
   ];
   const nav = el("ol", { class: "step-bar", "aria-label": "Enrollment steps" });

@@ -1,4 +1,4 @@
-# Developer guide (`v2.0.0`)
+# Developer guide (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -19,9 +19,9 @@ tests/fixtures/         pazzle_core_v1.0.0.wasm, the archived 1.0.0 build used b
 
 ## Rust/WASM ABI
 
-`crates/pazzle-core` uses a byte-buffer WebAssembly ABI with no pointers (`pazzle_input_clear`, `pazzle_input_push`, `pazzle_output_len`, `pazzle_output_byte`) and two evaluation entry points: `pazzle_eval_payload` (protocol 1) and `pazzle_eval_palace_payload` (protocol 2). Scalar exports: `pazzle_version_packed` (`0x00020000`), `pazzle_states_per_move`, `pazzle_combinatorial_bits`, `pazzle_palace_states_per_move`, `pazzle_palace_combinatorial_bits`, `pazzle_quantize_sector`, `pazzle_quantize_cadence`, `pazzle_lockout_delay_ms`, `pazzle_max_attempts`.
+`crates/pazzle-core` uses a byte-buffer WebAssembly ABI with no pointers (`pazzle_input_clear`, `pazzle_input_push`, `pazzle_output_len`, `pazzle_output_byte`) and two evaluation entry points: `pazzle_eval_payload` (protocol 1) and `pazzle_eval_palace_payload` (protocol 2). Scalar exports: `pazzle_version_packed` (`0x00020100`), `pazzle_states_per_move`, `pazzle_combinatorial_bits`, `pazzle_palace_states_per_move`, `pazzle_palace_combinatorial_bits`, `pazzle_quantize_sector`, `pazzle_quantize_cadence`, `pazzle_lockout_delay_ms`, `pazzle_max_attempts`.
 
-Every domain module (`canonical`, `crypto_bridge`, `entropy`, `lockout`) is free of unsafe memory access. The crate has no external dependencies and no `build.rs`.
+Every domain module (`canonical`, `crypto_bridge`, `entropy`, `lockout`, `generator`, `wordlist`) forbids `unsafe` code. Starting in 2.1.0, `generator` pins audited crates (`voprf`, `argon2`, `blake3`, `qrcode`, `rand_core`, `zeroize`) whose build scripts run inside Podman (`ADR-0006`).
 
 Use the TypeScript wrapper in `src/wasm/loader.ts` rather than the raw exports:
 

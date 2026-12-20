@@ -324,6 +324,17 @@ describe("PazzleApp (protocol 2 memory palaces + legacy v1)", () => {
         signedIn = false;
         return { deleted: true };
       }),
+      generatorStatus: vi.fn(async () => ({
+        configured: false,
+        status: "none" as const,
+        totpEnabled: false,
+        userSeedHex: null,
+        seedMarker: null,
+        kdf: null,
+        recoveryCodesRemaining: 0,
+        lockout: null,
+        updatedAtMs: null,
+      })),
     };
     return {
       api: api as unknown as PazzleApiClient,

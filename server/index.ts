@@ -6,6 +6,7 @@ import { createRequestHandler, normalizeBasePath } from "./app.ts";
 import { PazzleAuthService } from "./authService.ts";
 import { DEFAULT_ARGON2_PARAMS, resolveKeyMaterial } from "./crypto.ts";
 import { PazzleStore } from "./db.ts";
+import { PazzleGeneratorService } from "./generatorService.ts";
 
 async function start(): Promise<void> {
   const rootDir = process.cwd();
@@ -18,14 +19,17 @@ async function start(): Promise<void> {
   const pepperKey = resolveKeyMaterial("PAZZLE_PEPPER_KEY", path.join(dataDir, "pepper.key"));
   const encryptionKey = resolveKeyMaterial("PAZZLE_ENC_KEY", path.join(dataDir, "enc.key"));
 
-  const auth = new PazzleAuthService({
+  const secrets = {
+    pepperKey,
+    encryptionKey,
+    argon2: DEFAULT_ARGON2_PARAMS,
+  };
+  const auth = new PazzleAuthService({ store, wasm, secrets });
+  const generator = new PazzleGeneratorService({
     store,
     wasm,
-    secrets: {
-      pepperKey,
-      encryptionKey,
-      argon2: DEFAULT_ARGON2_PARAMS,
-    },
+    secrets,
+    issuer: process.env.PAZZLE_ISSUER ?? "Pazzle",
   });
 
   const distDir = path.resolve(rootDir, "dist");
@@ -34,6 +38,7 @@ async function start(): Promise<void> {
     auth,
     store,
     wasm,
+    generator,
     staticDir: fs.existsSync(distDir) ? distDir : undefined,
     docsDir: fs.existsSync(docsDir) ? docsDir : undefined,
     secureCookies: process.env.PAZZLE_SECURE_COOKIES === "1",
@@ -48,7 +53,7 @@ async function start(): Promise<void> {
 
   server.listen(port, host, () => {
     const mount = normalizeBasePath(process.env.PAZZLE_BASE_PATH);
-    console.log(`Pazzle server v2.0.0 listening on http://${host}:${port}${mount}/ (WASM ${wasm.versionString()})`);
+    console.log(`Pazzle server v2.1.0 listening on http://${host}:${port}${mount}/ (WASM ${wasm.versionString()})`);
   });
 
   const shutdown = (): void => {

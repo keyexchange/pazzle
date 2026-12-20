@@ -78,4 +78,42 @@ export type { ProtocolVersion };
 
 export type PublicEntropySummary = Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
 
-export type AppTab = "enroll" | "signin" | "lab" | "vault";
+export type AppTab = "enroll" | "signin" | "generate" | "lab" | "vault";
+
+export interface GeneratorKdfParams {
+  memoryKiB: number;
+  passes: number;
+  parallelism: number;
+}
+
+export interface SeedMarkerInfo {
+  palaceId: number;
+  itemId: number;
+  tintId: number;
+  startStation: number;
+  endStation: number;
+  tagHex: string;
+}
+
+export interface GeneratorStatusInfo {
+  configured: boolean;
+  status: "none" | "pending" | "active";
+  totpEnabled: boolean;
+  userSeedHex: string | null;
+  seedMarker: SeedMarkerInfo | null;
+  kdf: GeneratorKdfParams | null;
+  recoveryCodesRemaining: number;
+  lockout: LockoutStateInfo | null;
+  updatedAtMs: number | null;
+}
+
+export interface GeneratorSetupInfo {
+  status: "pending";
+  userSeedHex: string;
+  seedMarker: SeedMarkerInfo;
+  kdf: GeneratorKdfParams;
+  totpEnabled: boolean;
+  otpauthUri: string | null;
+  totpSecretBase32: string | null;
+  recoveryCodes: string[];
+}

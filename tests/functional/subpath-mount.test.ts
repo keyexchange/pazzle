@@ -132,7 +132,7 @@ describe("Serving under /pazzle/", () => {
     const health = await fetch(`${origin}/pazzle/api/health`);
     expect(health.status).toBe(200);
     const body = (await health.json()) as { version: string; protocols: number[] };
-    expect(body.version).toBe("2.0.0");
+    expect(body.version).toBe("2.1.0");
     expect(body.protocols).toEqual([1, 2]);
   });
 

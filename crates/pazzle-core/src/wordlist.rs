@@ -1,0 +1,38 @@
+#![forbid(unsafe_code)]
+//! Fixed 256-word list for the 16-bit key-check fingerprint.
+//! Every word is short, distinct, lowercase ASCII, and easy to recognize at a glance.
+
+pub const WORDS: [&str; 256] = [
+    "acorn", "alder", "amber", "anchor", "anise", "apple", "apron", "arch",
+    "arrow", "aspen", "atlas", "attic", "autumn", "badge", "bagel", "baker",
+    "balsa", "bamboo", "banjo", "barley", "barn", "barrel", "basil", "basket",
+    "beacon", "beaker", "beech", "beetle", "belfry", "bell", "bench", "berry",
+    "birch", "bison", "blanket", "blossom", "board", "boat", "bobbin", "bonnet",
+    "book", "boot", "border", "bottle", "boulder", "bowl", "branch", "brass",
+    "bread", "breeze", "brick", "bridge", "bridle", "brook", "broom", "brush",
+    "bucket", "buckle", "buffalo", "bugle", "bulb", "bundle", "buoy", "burrow",
+    "button", "cabin", "cable", "cactus", "cairn", "camera", "camp", "canal",
+    "candle", "canoe", "canopy", "canvas", "canyon", "caper", "carafe", "carpet",
+    "carrot", "cart", "carve", "castle", "cedar", "cellar", "chalk", "chapel",
+    "cherry", "chest", "chime", "chisel", "cider", "cinder", "circle", "citrus",
+    "clam", "clasp", "clay", "cliff", "cloak", "clock", "cloud", "clover",
+    "coach", "coast", "cobble", "cocoa", "coffee", "coil", "coin", "collar",
+    "column", "comb", "comet", "compass", "condor", "cone", "copper", "coral",
+    "cord", "cork", "corner", "cornet", "cottage", "cotton", "cougar", "course",
+    "cove", "cradle", "crane", "crate", "crayon", "creek", "crest", "cricket",
+    "crocus", "crown", "crumb", "cuff", "cup", "currant", "curtain", "cushion",
+    "cypress", "daisy", "dancer", "dawn", "delta", "depot", "desk", "dial",
+    "diamond", "dill", "diner", "dinghy", "dish", "diver", "dock", "dolmen",
+    "dome", "donkey", "door", "dowel", "drawer", "drift", "drum", "duck",
+    "dune", "dusk", "eagle", "easel", "eaves", "echo", "eddy", "egret",
+    "elder", "elm", "ember", "emerald", "enamel", "engine", "ermine", "estuary",
+    "fable", "fabric", "falcon", "fan", "farm", "fawn", "feather", "fennel",
+    "fern", "ferry", "fiddle", "field", "fig", "finch", "fir", "flag",
+    "flake", "flame", "flannel", "flask", "flax", "fleece", "flint", "flock",
+    "flute", "foam", "folder", "forest", "forge", "fork", "fossil", "fountain",
+    "fox", "frame", "fresco", "frog", "frost", "funnel", "furrow", "gable",
+    "galley", "garden", "garnet", "gate", "gazelle", "gecko", "geyser", "ginger",
+    "glade", "glass", "glider", "globe", "glove", "goat", "goblet", "goose",
+    "gorse", "gourd", "grain", "granite", "grape", "grass", "gravel", "griddle",
+    "grove", "guitar", "gull", "hammer", "hammock", "harbor", "harp", "harvest",
+];

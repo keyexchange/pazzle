@@ -1,10 +1,11 @@
-# Pazzle (`v2.0.0`)
+# Pazzle (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)  
-**Version:** `2.0.0` (SemVer 2.0.0)  
+**Version:** `2.1.0` (SemVer 2.0.0)  
+**Live:** [https://pazzle.org](https://pazzle.org) (with `https://keyexchange.org/pazzle` redirecting there)  
 **License:** [MIT](LICENSE)
 
-Pazzle is a local research prototype that replaces a typed password with a short journey you remember. You pick a 3D place, then perform 6 to 16 moves within 10 seconds. By a Fitts's-law estimate (not a measurement), a practiced 6-move palace journey takes roughly 5 to 10 seconds, because each palace move needs two pointing steps (a thing and a station); longer journeys may not fit in the 10-second window without practice. It is for people who want to explore memorable, spatial sign-in and for developers who want a small, fully tested reference for the cryptography and lockout math behind it. No user study or production security review has been done; use test identities only.
+Pazzle is an open-source research prototype that runs locally or at `pazzle.org` and replaces a typed password with a short journey you remember. You pick a 3D place, then perform 6 to 16 moves within 10 seconds. By a Fitts's-law estimate (not a measurement), a practiced 6-move palace journey takes roughly 5 to 10 seconds, because each palace move needs two pointing steps (a thing and a station); longer journeys may not fit in the 10-second window without practice. It is for people who want to explore memorable, spatial sign-in and for developers who want a small, fully tested reference for the cryptography and lockout math behind it. No user study or production security review has been done; use test identities only.
 
 Version 2.0.0 adds **memory-palace journeys** next to the original shape worlds:
 
@@ -22,7 +23,7 @@ Each palace has 24 stations along a numbered clockwise walk, grouped in 4 zones 
 
 A Rust and WebAssembly core (`crates/pazzle-core`) canonicalizes every sequence, computes a bias-adjusted effective entropy, and models the exponential lockout. A Node.js verifier stores only peppered Argon2id verifiers (`64 MiB`, `3 passes`) with per-account 256-bit salts, and encrypts account metadata with AES-256-GCM.
 
-All figures below come from `make math-tables`, which runs the built `public/wasm/pazzle_core.wasm` (SHA-256 `7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95`).
+All figures below come from `make math-tables`, which runs the built `public/wasm/pazzle_core.wasm` (SHA-256 `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`).
 
 | Moves | Protocol 1 ceiling | Protocol 2 ceiling | Protocol 1 + rhythm | Protocol 2 + rhythm | Protocol 2 as random ASCII-95 password |
 |---:|---:|---:|---:|---:|---:|
@@ -34,6 +35,18 @@ All figures below come from `make math-tables`, which runs the built `public/was
 Ceilings assume uniformly random choices. People do not choose that way, so Pazzle scores each sequence with a lower effective estimate that discounts common shortcuts (a still camera, one gesture, walking the stations in numbered order, reusing the same things) and rejects enrollment below the policy floor. Over 10,000 random 8-move sequences each, the mean effective score was `85.01 bits` for protocol 1 and `119.34 bits` for protocol 2. A careless palace journey that walks the stations in order with one action, view and tint scores `65.88 bits`: it clears the 60-bit Enterprise floor but not the 78-bit High Assurance floor.
 
 Under the default Enterprise Standard policy (3 grace attempts, `2 s` doubling to a `24 h` cap, `24 h` quiet auto-reset), an online attacker using the best burst-and-reset timing gets at most `533,810` guesses in 100 years, which gives a breach probability of `4.630 × 10^-13` at the 60-bit floor. Full tables, proofs, the 10,000-trial Monte Carlo and the limits of the model are in [docs/mathematical-proof.md](docs/mathematical-proof.md).
+
+## Password generator (`v2.1.0`)
+
+Version 2.1.0 adds a **Generate** tab that turns a memorized palace journey into a deterministic, site-specific 256-bit **BLAKE3** password or token you can paste into other websites (copy with 30 s auto-clear, see/hide toggle, and explicit `.txt` save):
+
+1. Canonical protocol 2 encoding with rhythm forced off and no 10-second cutoff.
+2. Blinded server-assisted **OPRF** (RFC 9497, `ristretto255-SHA512`) so the server never sees your generator journey and can rate-limit guesses.
+3. Optional **Google Authenticator** (RFC 6238 TOTP, SHA-1, 6 digits, 30 s, ±1 step, step-reuse rejection, locally rendered SVG QR code, 8 hashed one-time recovery codes) enforced on the server before OPRF evaluation.
+4. Client-side **Argon2id** (RFC 9106, `64 MiB`, `3` passes, `p = 1`) salted with a persistent per-account 256-bit seed (surfaced as a deterministic personal visual marker in the UI).
+5. **BLAKE3** `derive_key` separated by normalized website/label and rotation counter (`hex64`, `b64url43`, `strong32`, and `alnum20` with a below-128-bit warning; the full 64-hex BLAKE3 hash is always available).
+
+Birthday collision upper bound for 256-bit outputs is `P <= n^2 / 2^257` (`4.32 × 10^-42` across `10^18` outputs). Full details and limits are in [ADR-0006](docs/adr/ADR-0006-key-derivation.md).
 
 ## Quickstart
 
@@ -66,7 +79,9 @@ To serve everything under one path segment (for example behind a reverse proxy),
 
 | Component | Path | Status | Verification |
 |---|---|---|---|
-| Rust/WASM core, protocols 1 and 2 | `crates/pazzle-core/` | `IMPLEMENTED` | `make test-rust` in Podman; the built WASM reports `2.0.0` and evaluated more than 120,000 sequences for the math doc |
+| Rust/WASM core, protocols 1, 2 and generator | `crates/pazzle-core/` | `IMPLEMENTED` | `make test-rust` in Podman; 24 tests incl. RFC 9497, RFC 9106, and BLAKE3 vectors; core version `2.1.0` |
+| Password generator & TOTP API | `server/generatorService.ts`, `server/totp.ts` | `IMPLEMENTED` | RFC 6238 Appendix B (6/6 vectors), HTTP end-to-end tests with lockout, decoys, and recovery codes |
+| Cloudflare Pages + D1 worker | `deploy/cloudflare/` | `IMPLEMENTED` | Live deployment for `pazzle.org`; sign-in uses WebCrypto PBKDF2-SHA256 (100k), generator Argon2id stays client-side |
 | Protocol 1 byte-for-byte compatibility | `tests/regression/v1-compat.test.ts` | `IMPLEMENTED` | 396 routes compared against the archived 1.0.0 WASM |
 | Node.js verifier, SQLite, protocol per account | `server/` | `IMPLEMENTED` | `tests/functional/protocol-v2-flow.test.ts` enrolls and signs in with both protocols |
 | 3D shape worlds and memory palaces | `src/scenes/` | `IMPLEMENTED` | Vitest suites under `tests/unit/` |
@@ -80,5 +95,5 @@ To serve everything under one path segment (for example behind a reverse proxy),
 - [User guide](docs/user-guide.md) · [Installation](docs/installation.md) · [Developer guide](docs/developer-guide.md)
 - [Architecture](docs/architecture.md) · [API and wire protocol](docs/api-reference.md) · [Threat model](docs/threat-model.md)
 - [Mathematical proof](docs/mathematical-proof.md) · [Memory research notes](docs/research/memory-palace.md)
-- Architecture decisions: [ADR-0001](docs/adr/ADR-0001-stack-and-wasm.md), [ADR-0002](docs/adr/ADR-0002-cryptographic-persistence.md), [ADR-0003](docs/adr/ADR-0003-lockout-and-entropy-model.md), [ADR-0004](docs/adr/ADR-0004-memory-palace-protocol-v2.md)
+- Architecture decisions: [ADR-0001](docs/adr/ADR-0001-stack-and-wasm.md), [ADR-0002](docs/adr/ADR-0002-cryptographic-persistence.md), [ADR-0003](docs/adr/ADR-0003-lockout-and-entropy-model.md), [ADR-0004](docs/adr/ADR-0004-memory-palace-protocol-v2.md), [ADR-0006](docs/adr/ADR-0006-key-derivation.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)

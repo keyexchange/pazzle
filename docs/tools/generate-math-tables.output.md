@@ -1,7 +1,7 @@
 <!-- gen:provenance -->
 - Command: `make math-tables` (or `make math-tables-write` to refresh this document)
-- WASM file: `public/wasm/pazzle_core.wasm` (74,394 bytes), core version `2.0.0`
-- WASM SHA-256: `7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95`
+- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.1.0`
+- WASM SHA-256: `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`
 - Monte Carlo seed: `20261220` (mulberry32), 10,000 trials per cohort, tenant `acme`, user `mc.user`
 
 <!-- gen:states -->

@@ -1,6 +1,6 @@
 // Prints every number table in docs/mathematical-proof.md from the built WASM core.
 //
-// Author: Prof Ash (ash@keyexchange.org) · Pazzle 2.0.0
+// Author: Prof Ash (ash@keyexchange.org) · Pazzle 2.1.0
 //
 // Usage: `make math-tables` prints all tables as Markdown; `make math-tables-write` also
 // refreshes the generated blocks inside docs/mathematical-proof.md (Node 24 or later runs

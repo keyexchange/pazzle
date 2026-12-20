@@ -1,4 +1,4 @@
-# Installation guide (`v2.0.0`)
+# Installation guide (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -34,7 +34,7 @@ Then refresh the documented numbers:
 make math-tables-write
 ```
 
-Check the binary you are serving with `curl -s http://127.0.0.1:8787/api/health`: `wasmCoreVersion` should be `2.0.0` and `protocols` should be `[1, 2]`.
+Check the binary you are serving with `curl -s http://127.0.0.1:8787/api/health`: `wasmCoreVersion` should be `2.1.0` and `protocols` should be `[1, 2]`.
 
 ## Upgrading from 1.0.0 or 1.1.0
 

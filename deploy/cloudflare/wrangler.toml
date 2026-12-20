@@ -1,0 +1,14 @@
+name = "pazzle"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pazzle"
+# Placeholder ID for the public repo; production D1 is bound via Cloudflare Pages project settings.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+ENVIRONMENT = "production"
+PAZZLE_ISSUER = "Pazzle"
+CANONICAL_HOST = "pazzle.org"

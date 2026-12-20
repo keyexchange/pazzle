@@ -408,9 +408,9 @@ describe("DOM helpers, UI components, and ApiClient", () => {
       (moves, cadence, policy, protocol) => changes.push({ moves, cadence, policy, protocol }),
     );
     expect(lab.querySelector("h2")?.textContent).toBe("Math & Lockout Lab");
-    expect(lab.textContent).toContain("Journey length: 8 moves (about 7.2 to 13.6 s for a practised user)");
+    expect(lab.textContent).toContain("Journey length: 8 moves (about 7.2 to 13.6 s for a practiced user)");
     expect(lab.querySelector("[data-role='time-warning']")?.textContent).toBe(
-      "Longer journeys may not fit in 10 seconds; practise until you can.",
+      "Longer journeys may not fit in 10 seconds; practice until you can.",
     );
     expect(lab.textContent).toContain("100-year online guess probability (if every choice were random)");
     expect(lab.textContent).toContain("Total search space");
@@ -513,7 +513,7 @@ describe("DOM helpers, UI components, and ApiClient", () => {
         return new Response(JSON.stringify({ csrfToken: "c".repeat(64) }), { status: 200 });
       }
       if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({ status: "ok", version: "2.0.0", wasmCoreVersion: "2.0.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
+        return new Response(JSON.stringify({ status: "ok", version: "2.1.0", wasmCoreVersion: "2.1.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
       }
       if (url.endsWith("/api/analyze")) {
         return new Response(JSON.stringify({ error: "WEAK", message: "Too weak", details: { min: 60 } }), { status: 422 });

@@ -1,4 +1,4 @@
-# Pazzle architecture (`v2.0.0`)
+# Pazzle architecture (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -61,7 +61,7 @@ flowchart TB
 | Sequence capture | `src/core/sequenceRecorder.ts` | 10-second window, move bounds, cadence buckets, undo and reset for both protocols | `IMPLEMENTED` |
 | Study and practice | `src/core/rehearsal.ts` | Compares a blind practice run with the studied journey on the device, with no server call | `IMPLEMENTED` |
 | Web app | `src/main.ts`, `src/ui/` | Enroll, Sign in, Math & Lockout Lab, live entropy panel, account vault | `IMPLEMENTED` |
-| Rust/WASM core | `crates/pazzle-core/` | Zero-dependency, `#![deny(unsafe_code)]` canonicalizer for both protocols, SHA-256, HMAC-SHA256, constant-time compare, bias-adjusted entropy, lockout state machine | `IMPLEMENTED` |
+| Rust/WASM core | `crates/pazzle-core/` | `#![deny(unsafe_code)]`, zero-WASM-import canonicalizer for both protocols, SHA-256, HMAC-SHA256, constant-time compare, bias-adjusted entropy, lockout state machine, and pinned `v2.1.0` generator primitives (`voprf`, `argon2`, `blake3`, `qrcode`, `zeroize`) | `IMPLEMENTED` |
 | API and auth | `server/app.ts`, `server/authService.ts` | Strict CSP, security headers, CSRF double-submit, per-IP rate limiting, challenge nonces, HttpOnly sessions, protocol validation, ownership checks | `IMPLEMENTED` |
 | Crypto and persistence | `server/crypto.ts`, `server/db.ts`, `server/lockout.ts` | `node:sqlite` WAL storage, parameterized queries, Argon2id (`64 MiB, t=3`), AES-256-GCM metadata, durable lockout with auto-reset, idempotent `protocol` column migration | `IMPLEMENTED` |
 | Math tables | `docs/tools/` (`make math-tables`) | Prints every table in the math doc from the built WASM | `IMPLEMENTED` |

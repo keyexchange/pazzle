@@ -111,8 +111,8 @@ describe("Functional HTTP flow with protocol 1 and protocol 2 accounts", () => {
   it("reports both protocols in health", async () => {
     const client = new PazzleApiClient({ fetchImpl: cookieFetch(baseUrl, []) });
     const health = await client.health();
-    expect(health.version).toBe("2.0.0");
-    expect(health.wasmCoreVersion).toBe("2.0.0");
+    expect(health.version).toBe("2.1.0");
+    expect(health.wasmCoreVersion).toBe("2.1.0");
     expect(health.statesPerMove).toBe(4_608);
     expect(health.palaceStatesPerMove).toBe(110_592);
     expect(health.protocols).toEqual([1, 2]);

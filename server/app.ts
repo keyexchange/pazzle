@@ -12,6 +12,7 @@ import {
 } from "./authService.ts";
 import { randomHex, timingSafeStringEqual } from "./crypto.ts";
 import type { PazzleStore } from "./db.ts";
+import type { PazzleGeneratorService } from "./generatorService.ts";
 import { LOCKOUT_PROFILES } from "./types.ts";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -34,6 +35,7 @@ export interface AppOptions {
   auth: PazzleAuthService;
   store: PazzleStore;
   wasm: PazzleWasmEngine;
+  generator?: PazzleGeneratorService;
   staticDir?: string;
   docsDir?: string;
   secureCookies?: boolean;
@@ -281,11 +283,12 @@ export function createRequestHandler(options: AppOptions) {
       if (pathname === "/api/health" && method === "GET") {
         sendJson(res, 200, {
           status: "ok",
-          version: "2.0.0",
+          version: "2.1.0",
           wasmCoreVersion: options.wasm.versionString(),
           statesPerMove: options.wasm.statesPerMove(),
           palaceStatesPerMove: options.wasm.statesPerMove(2),
           protocols: [1, 2],
+          generator: Boolean(options.generator),
           accountsEnrolled: options.store.countAccounts(),
         });
         return;
@@ -506,6 +509,68 @@ export function createRequestHandler(options: AppOptions) {
           ],
         );
         return;
+      }
+
+      if (options.generator && pathname.startsWith("/api/generator/")) {
+        const rawToken = cookies[sessionCookieName];
+        const active = rawToken ? options.auth.getAuthenticatedSession(rawToken) : null;
+        if (pathname === "/api/generator/status" && method === "GET") {
+          if (!active) {
+            throw new ServiceError(401, "UNAUTHENTICATED", "Sign in to view generator status.");
+          }
+          sendJson(res, 200, options.generator.getStatus(active.session));
+          return;
+        }
+        if (pathname === "/api/generator/export" && method === "GET") {
+          if (!active) {
+            throw new ServiceError(401, "UNAUTHENTICATED", "Sign in to export generator settings.");
+          }
+          sendJson(res, 200, options.generator.exportSettings(active.session));
+          return;
+        }
+        if (pathname === "/api/generator/setup" && method === "POST") {
+          verifyCsrf(req, cookies);
+          if (!active) {
+            throw new ServiceError(401, "UNAUTHENTICATED", "Sign in before setting up the password generator.");
+          }
+          const body = await readJsonBody(req);
+          sendJson(res, 200, options.generator.setup(active.session, body.enableTotp === true));
+          return;
+        }
+        if (pathname === "/api/generator/evaluate" && method === "POST") {
+          verifyCsrf(req, cookies);
+          const body = await readJsonBody(req);
+          const out = options.generator.evaluate({
+            tenantId: String(body.tenantId ?? ""),
+            username: String(body.username ?? ""),
+            blindedElementHex: String(body.blindedElementHex ?? ""),
+            totpCode: typeof body.totpCode === "string" ? body.totpCode : undefined,
+            activeSessionAccountId: active?.session.accountId ?? null,
+          });
+          sendJson(res, 200, out);
+          return;
+        }
+        if (pathname === "/api/generator/confirm" && method === "POST") {
+          verifyCsrf(req, cookies);
+          const body = await readJsonBody(req);
+          const out = options.generator.confirmAttempt({
+            tenantId: String(body.tenantId ?? ""),
+            username: String(body.username ?? ""),
+            attemptId: String(body.attemptId ?? ""),
+            verifierHex: String(body.verifierHex ?? ""),
+            activeSessionAccountId: active?.session.accountId ?? null,
+          });
+          sendJson(res, 200, out);
+          return;
+        }
+        if (pathname === "/api/generator/disable" && method === "POST") {
+          verifyCsrf(req, cookies);
+          if (!active) {
+            throw new ServiceError(401, "UNAUTHENTICATED", "Sign in before turning off the generator.");
+          }
+          sendJson(res, 200, options.generator.disable(active.session));
+          return;
+        }
       }
 
       if (isApi) {

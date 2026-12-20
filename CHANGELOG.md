@@ -4,6 +4,25 @@ All notable changes to Pazzle are documented here following [Keep a Changelog](h
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
+## [2.1.0] - 2026-12-20
+
+### Added
+
+- **Password generator (`Generate` tab and `ADR-0006`).** Converts a memorized palace journey (rhythm forced off, untimed) into a deterministic site-specific 256-bit **BLAKE3** password or token using RFC 9497 blinded OPRF (`ristretto255-SHA512`), client-side RFC 9106 Argon2id (`64 MiB`, `3` passes, `p = 1`) salted with a persistent per-account 256-bit seed, and BLAKE3 `derive_key` separated by normalized website/label and rotation counter.
+- **Copy, see, and save controls.** Hidden by default with a See/Hide toggle, Copy with 30 s best-effort auto-clear, and explicit plain-text `.txt` Save (Blob + `URL.createObjectURL` + immediate revoke, never automatic) for both the chosen format (`hex64`, `b64url43`, `strong32`, `alnum20`) and the full 64-hex 256-bit BLAKE3 hash.
+- **Optional Google Authenticator (RFC 6238 TOTP).** Enforced on the server before OPRF evaluation (SHA-1, 6 digits, 30 s, ±1 step, step-reuse rejection), locally rendered SVG QR code (no external QR service), AES-256-GCM encrypted secret at rest, and 8 hashed one-time recovery codes.
+- **Personal visual marker & 2-word key check.** Deterministic visual cue (palace, thing, glow, path stations, 8-hex tag) derived from the per-account seed, plus a 16-bit 2-word key-check phrase derived from the root key.
+- **Generator API endpoints.** `/api/generator/{status,setup,evaluate,confirm,export,disable}` with separate exponential lockout, unconfirmed-attempt counting, and deterministic decoys for unknown accounts.
+- **Math & Lockout Lab collision bounds.** Live WASM-computed birthday collision bounds (`n^2 / 2^(b+1)`) across `10^9` to `10^18` outputs for `hex64`/`b64url43`, `strong32`, and `alnum20`.
+- **Cloudflare Pages + D1 adapter (`deploy/cloudflare/`, `scripts/`).** Deploys `pazzle.org` using `pazzle_core.wasm` (zero imports, ~80 KiB gzipped), D1 schema `0001_pazzle_schema.sql`, D1 rate limiting, `www.` and `/docs` 308 redirects, `__Host-` cookies, strict CSP + HSTS, and WebCrypto `PBKDF2-SHA256` (100,000 iterations) for sign-in verifiers (generator Argon2id remains client-side).
+- **Official cryptographic test vectors.** BLAKE3 `test_vectors.json`, RFC 9106 §5.3 Argon2id, RFC 9497 Appendix A.1.1 OPRF, and RFC 6238 Appendix B TOTP (6/6 SHA-1 vectors).
+
+### Changed
+
+- Removed remaining `(Rust/WASM)` labels from the Live strength UI and aligned `"Practise"` spelling to US `"Practice"`.
+- Bumped SemVer to `2.1.0` across workspace, WASM (`0x00020100`), server, docs, and Podman image tag.
+- Pinned vetted Rust crates (`voprf = "=0.5.0"`, `argon2 = "=0.6.0"`, `blake3 = "=1.8.9"`, `qrcode = "=0.15.0"`, `rand_core = "=0.6.4"`, `zeroize = "=1.9.2"`) and updated `make check-rust` to run inside Podman.
+
 ## [2.0.0] - 2026-12-20
 
 This release builds on 1.0.0. Most of 1.1.0 was rolled back (see below) and its useful parts were kept.

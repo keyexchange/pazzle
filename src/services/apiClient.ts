@@ -1,11 +1,15 @@
 import type {
+  AnySequencePayload,
   AuditEventInfo,
+  GeneratorKdfParams,
+  GeneratorSetupInfo,
+  GeneratorStatusInfo,
   LockoutPolicyInfo,
   LockoutProfileId,
   LockoutStateInfo,
   PublicAccountInfo,
-  AnySequencePayload,
   PublicEntropySummary,
+  SeedMarkerInfo,
 } from "../types.ts";
 
 /** Always send an explicit protocol so the server never has to guess. */
@@ -57,6 +61,7 @@ export class PazzleApiClient {
     statesPerMove: number;
     palaceStatesPerMove: number;
     protocols: number[];
+    generator?: boolean;
     accountsEnrolled: number;
   }> {
     return this.request("GET", "/api/health");
@@ -164,6 +169,46 @@ export class PazzleApiClient {
     const res = await this.request<{ deleted: boolean }>("DELETE", "/api/account", undefined, true);
     this.csrfToken = null;
     return res;
+  }
+
+  async generatorStatus(): Promise<GeneratorStatusInfo> {
+    return this.request("GET", "/api/generator/status");
+  }
+
+  async generatorSetup(enableTotp: boolean): Promise<GeneratorSetupInfo> {
+    return this.request("POST", "/api/generator/setup", { enableTotp }, true);
+  }
+
+  async generatorEvaluate(params: {
+    tenantId: string;
+    username: string;
+    blindedElementHex: string;
+    totpCode?: string;
+  }): Promise<{
+    attemptId: string;
+    evaluatedElementHex: string;
+    userSeedHex: string;
+    seedMarker: SeedMarkerInfo;
+    kdf: GeneratorKdfParams;
+  }> {
+    return this.request("POST", "/api/generator/evaluate", params, true);
+  }
+
+  async generatorConfirm(params: {
+    tenantId: string;
+    username: string;
+    attemptId: string;
+    verifierHex: string;
+  }): Promise<{ confirmed: true; activated: boolean }> {
+    return this.request("POST", "/api/generator/confirm", params, true);
+  }
+
+  async generatorDisable(): Promise<{ disabled: true }> {
+    return this.request("POST", "/api/generator/disable", {}, true);
+  }
+
+  async generatorExport(): Promise<Record<string, unknown>> {
+    return this.request("GET", "/api/generator/export");
   }
 
   private async request<T>(

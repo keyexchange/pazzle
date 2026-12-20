@@ -131,6 +131,11 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+/** Compute HMAC-SHA256 hex digest with a key (used for generator verifiers, recovery codes, and decoys). */
+export function hmacSha256Hex(key: Buffer, message: string | Buffer): string {
+  return crypto.createHmac("sha256", key).update(message).digest("hex");
+}
+
 /**
  * Authenticated AES-256-GCM encryption for stored account metadata.
  */

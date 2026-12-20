@@ -1,4 +1,4 @@
-# Pazzle user guide (`v2.0.0`)
+# Pazzle user guide (`v2.1.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -71,3 +71,12 @@ The **Math & Lockout Lab** tab shows the live numbers from the WebAssembly core 
 - In shape worlds, `ArrowLeft` / `ArrowRight` on the canvas cycles landmarks, `Enter` / `Space` records a move, and `Q` / `E` / `W` orbit the camera and switch low and high views.
 - Light and dark themes follow your system setting and can be switched at the top right.
 - With `prefers-reduced-motion: reduce`, continuous camera motion, action animations and transitions are paused.
+
+## Generating passwords and tokens (`v2.1.0`)
+
+1. Enroll or sign in, then open **Vault**.
+2. In the **Password generator** card, keep **Require Google Authenticator** checked if you want two-factor protection, then click **Set up generator**.
+3. If Google Authenticator is turned on, scan the locally drawn QR code with your authenticator app and save your 8 one-time recovery codes in a safe place.
+4. Click **Open Generate to confirm**, choose your palace, place 6 to 16 moves (rhythm is off and there is no 10-second timer here), enter your 6-digit code if enabled, and click **Confirm setup**. Remember the two **key-check words** shown once active.
+5. On any future visit, open **Generate**, enter your organization, username, authenticator code (if turned on), website address (or switch to **Free label** for API tokens), rotation counter, and output format, then replay your journey and click **Generate**.
+6. Use **Copy** (clears clipboard after 30 seconds if unchanged), **See / Hide**, or **Save .txt** (explicit plain-text download; never automatic) on either the selected format or the **Full BLAKE3 hash (256-bit)** row. Always check the two key-check words and the target website address before pasting.

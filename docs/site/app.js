@@ -1,14 +1,14 @@
 "use strict";
 
 /*
- * Pazzle 2.0.0 documentation page.
+ * Pazzle 2.1.0 documentation page.
  * Author: Prof Ash (ash@keyexchange.org)
  *
  * Every number used by the charts and reference tables lives in GEN below. It is
  * copied verbatim from the output of `make math-tables` (saved in docs/tools/),
  * which reads the compiled core
- * public/wasm/pazzle_core.wasm, core version 2.0.0,
- * SHA-256 7e74f7f9f74535535dea574f566eb486cb20438ea804ba88b4e07424d1f71b95.
+ * public/wasm/pazzle_core.wasm, core version 2.1.0,
+ * SHA-256 b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18.
  * Nothing in GEN is typed by hand. Built with safe DOM calls only (no HTML strings).
  */
 (function initPazzleDocs() {
@@ -1173,7 +1173,7 @@
   // GENERATOR-DATA:end
 
   // Release shown in the header badge. Keep in step with VERSION (SemVer lockstep).
-  const APP_VERSION = "2.0.0";
+  const APP_VERSION = "2.1.0";
 
   // Headline figures: every [data-bind] element is filled from GEN at load time.
   // The HTML holds an em dash until then.
