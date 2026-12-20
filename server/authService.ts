@@ -1,0 +1,794 @@
+import crypto from "node:crypto";
+import type { PazzleWasmEngine, WasmEntropyEvaluation } from "../src/wasm/loader.ts";
+import {
+  decryptMetadata,
+  encryptMetadata,
+  hashCommitment,
+  randomHex,
+  type SecretConfig,
+  sha256Hex,
+  verifyCommitment,
+} from "./crypto.ts";
+import type { PazzleStore } from "./db.ts";
+import { applyLockoutFailure, evaluateLockoutStatus } from "./lockout.ts";
+import {
+  type AccountRecord,
+  type AuditEventRecord,
+  LOCKOUT_PROFILES,
+  type LockoutProfileId,
+  type SequenceSubmission,
+  type SessionRecord,
+} from "./types.ts";
+
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+const TENANT_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
+const SESSION_TTL_MS = 30 * 60 * 1000; // 30-minute bounded session
+const CHALLENGE_TTL_MS = 60 * 1000; // 60-second single-use challenge
+
+export class ServiceError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface AuthServiceOptions {
+  store: PazzleStore;
+  wasm: PazzleWasmEngine;
+  secrets: SecretConfig;
+  now?: () => number;
+}
+
+export function normalizeTenant(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new ServiceError(400, "INVALID_TENANT", "Organization ID must be a string.");
+  }
+  const clean = raw.trim().toLowerCase();
+  if (!TENANT_RE.test(clean)) {
+    throw new ServiceError(
+      400,
+      "INVALID_TENANT",
+      "Organization ID must be 2 to 32 lowercase letters, digits, or hyphens.",
+    );
+  }
+  return clean;
+}
+
+export function normalizeUsername(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new ServiceError(400, "INVALID_USERNAME", "Username must be a string.");
+  }
+  const clean = raw.trim().toLowerCase();
+  if (!USERNAME_RE.test(clean)) {
+    throw new ServiceError(
+      400,
+      "INVALID_USERNAME",
+      "Username must be 3 to 32 lowercase letters, digits, dots, underscores, or hyphens.",
+    );
+  }
+  return clean;
+}
+
+export function normalizeDisplayName(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string" || !raw.trim()) {
+    return fallback;
+  }
+  const clean = raw.trim().replace(/\s+/g, " ");
+  if (clean.length > 48) {
+    throw new ServiceError(400, "INVALID_DISPLAY_NAME", "Display name must be 48 characters or fewer.");
+  }
+  return clean;
+}
+
+export function validateProfileId(raw: unknown): LockoutProfileId {
+  if (raw === undefined || raw === null) {
+    return "enterprise";
+  }
+  if (typeof raw === "string" && raw in LOCKOUT_PROFILES) {
+    return raw as LockoutProfileId;
+  }
+  throw new ServiceError(400, "INVALID_POLICY", "Unsupported lockout policy profile.");
+}
+
+export function validateSequencePayload(raw: unknown): SequenceSubmission {
+  if (!raw || typeof raw !== "object") {
+    throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence payload must be an object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  const sceneId = obj.sceneId;
+  const useCadence = obj.useCadence;
+  const durationMs = obj.durationMs;
+  const moves = obj.moves;
+
+  if (typeof sceneId !== "number" || !Number.isInteger(sceneId) || sceneId < 0 || sceneId > 5) {
+    throw new ServiceError(400, "INVALID_SCENE", "Scene selection must be between 0 and 5.");
+  }
+  if (typeof useCadence !== "boolean") {
+    throw new ServiceError(400, "INVALID_CADENCE_FLAG", "Cadence toggle must be boolean.");
+  }
+  if (
+    typeof durationMs !== "number" ||
+    !Number.isFinite(durationMs) ||
+    durationMs < 0 ||
+    durationMs > 10_000
+  ) {
+    throw new ServiceError(
+      400,
+      "DURATION_EXCEEDED",
+      "Sequence duration must stay within the 10-second window.",
+    );
+  }
+  if (!Array.isArray(moves) || moves.length < 6 || moves.length > 16) {
+    throw new ServiceError(400, "INVALID_MOVE_COUNT", "Sequence must contain between 6 and 16 moves.");
+  }
+
+  const normalizedMoves = moves.map((item, idx) => {
+    if (!item || typeof item !== "object") {
+      throw new ServiceError(400, "INVALID_MOVE", `Move ${idx + 1} is malformed.`);
+    }
+    const m = item as Record<string, unknown>;
+    const node = m.node;
+    const verb = m.verb;
+    const sector = m.sector;
+    const harmonic = m.harmonic;
+    const cadence = m.cadence ?? 0;
+    if (
+      typeof node !== "number" ||
+      !Number.isInteger(node) ||
+      node < 0 ||
+      node > 23 ||
+      typeof verb !== "number" ||
+      !Number.isInteger(verb) ||
+      verb < 0 ||
+      verb > 5 ||
+      typeof sector !== "number" ||
+      !Number.isInteger(sector) ||
+      sector < 0 ||
+      sector > 7 ||
+      typeof harmonic !== "number" ||
+      !Number.isInteger(harmonic) ||
+      harmonic < 0 ||
+      harmonic > 3 ||
+      typeof cadence !== "number" ||
+      !Number.isInteger(cadence) ||
+      cadence < 0 ||
+      cadence > 2
+    ) {
+      throw new ServiceError(400, "INVALID_MOVE_BOUNDS", `Move ${idx + 1} has out-of-range fields.`);
+    }
+    return { node, verb, sector, harmonic, cadence };
+  });
+
+  return {
+    sceneId,
+    useCadence,
+    durationMs: Math.round(durationMs),
+    moves: normalizedMoves,
+  };
+}
+
+export function maskUsername(username: string): string {
+  if (username.length <= 3) {
+    return `${username[0]}**`;
+  }
+  return `${username.slice(0, 2)}${"*".repeat(Math.min(6, username.length - 3))}${username.slice(-1)}`;
+}
+
+export class PazzleAuthService {
+  private readonly store: PazzleStore;
+  private readonly wasm: PazzleWasmEngine;
+  private readonly secrets: SecretConfig;
+  private readonly now: () => number;
+
+  constructor(options: AuthServiceOptions) {
+    this.store = options.store;
+    this.wasm = options.wasm;
+    this.secrets = options.secrets;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  analyze(params: {
+    tenantId: string;
+    username: string;
+    sequence: SequenceSubmission;
+    profileId: LockoutProfileId;
+  }): {
+    evaluation: Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
+    meetsPolicy: boolean;
+    minRequiredBits: number;
+    maxAttempts100y: number;
+  } {
+    const profile = LOCKOUT_PROFILES[params.profileId];
+    const evalRes = this.wasm.evaluateSequence({
+      sceneId: params.sequence.sceneId,
+      useCadence: params.sequence.useCadence,
+      durationMs: params.sequence.durationMs,
+      tenantId: params.tenantId,
+      username: params.username,
+      moves: params.sequence.moves,
+    });
+    if (!evalRes.ok) {
+      throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed validation.");
+    }
+    const { commitmentHex: _c, canonicalHex: _k, ...publicEval } = evalRes;
+    const maxAttempts100y = this.wasm.maxAttemptsInSeconds(profile, 100 * 31_557_600);
+    return {
+      evaluation: publicEval,
+      meetsPolicy: publicEval.effectiveMinBits >= profile.minEffectiveBits,
+      minRequiredBits: profile.minEffectiveBits,
+      maxAttempts100y,
+    };
+  }
+
+  enroll(params: {
+    tenantId: string;
+    username: string;
+    displayName?: string;
+    sequence: SequenceSubmission;
+    profileId: LockoutProfileId;
+  }): {
+    account: ReturnType<PazzleAuthService["toPublicAccount"]>;
+    sessionToken: string;
+    csrfToken: string;
+    evaluation: Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
+  } {
+    const tenantId = normalizeTenant(params.tenantId);
+    const username = normalizeUsername(params.username);
+    const displayName = normalizeDisplayName(params.displayName, username);
+    const profile = LOCKOUT_PROFILES[params.profileId];
+
+    const existing = this.store.findAccountByUsername(tenantId, username);
+    if (existing) {
+      throw new ServiceError(409, "ACCOUNT_EXISTS", "An account with this username already exists.");
+    }
+
+    const evalRes = this.wasm.evaluateSequence({
+      sceneId: params.sequence.sceneId,
+      useCadence: params.sequence.useCadence,
+      durationMs: params.sequence.durationMs,
+      tenantId,
+      username,
+      moves: params.sequence.moves,
+    });
+    if (!evalRes.ok) {
+      throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed canonical validation.");
+    }
+    if (evalRes.effectiveMinBits < profile.minEffectiveBits) {
+      throw new ServiceError(
+        422,
+        "WEAK_SEQUENCE",
+        `Sequence effective entropy (${evalRes.effectiveMinBits.toFixed(1)} bits) is below the ${profile.label} minimum of ${profile.minEffectiveBits} bits. Vary nodes, gestures, camera angles, or harmonics.`,
+        {
+          effectiveMinBits: evalRes.effectiveMinBits,
+          minRequiredBits: profile.minEffectiveBits,
+        },
+      );
+    }
+
+    const nowMs = this.now();
+    const accountId = crypto.randomUUID();
+    const saltHex = randomHex(32);
+    const verifierHashHex = hashCommitment(
+      evalRes.commitmentHex,
+      saltHex,
+      this.secrets.pepperKey,
+      this.secrets.argon2,
+    );
+    const metadataEnc = encryptMetadata(
+      {
+        enrolledDurationMs: params.sequence.durationMs,
+        uniqueNodes: evalRes.uniqueNodes,
+        uniqueVerbs: evalRes.uniqueVerbs,
+        uniqueSectors: evalRes.uniqueSectors,
+        uniqueHarmonics: evalRes.uniqueHarmonics,
+      },
+      this.secrets.encryptionKey,
+    );
+
+    const record: AccountRecord = {
+      id: accountId,
+      tenantId,
+      username,
+      displayName,
+      role: "user",
+      sceneId: params.sequence.sceneId,
+      useCadence: params.sequence.useCadence,
+      moveCount: evalRes.moveCount,
+      effectiveBits: evalRes.effectiveMinBits,
+      strengthTier: evalRes.strengthTier,
+      kdfSaltHex: saltHex,
+      verifierHashHex,
+      metadataEnc,
+      lockoutProfile: profile.id,
+      failedAttempts: 0,
+      lockedUntilMs: 0,
+      lastFailureMs: 0,
+      createdAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+
+    this.store.createAccount(record);
+    this.store.appendAuditEvent({
+      accountId,
+      tenantId,
+      username,
+      eventType: "ENROLL",
+      detail: {
+        moveCount: record.moveCount,
+        effectiveBits: Number(record.effectiveBits.toFixed(2)),
+        profile: record.lockoutProfile,
+      },
+      createdAtMs: nowMs,
+    });
+
+    const { sessionToken, csrfToken } = this.issueSession(record, nowMs);
+    const { commitmentHex: _c, canonicalHex: _k, ...publicEval } = evalRes;
+    return {
+      account: this.toPublicAccount(record, nowMs),
+      sessionToken,
+      csrfToken,
+      evaluation: publicEval,
+    };
+  }
+
+  issueChallenge(params: { tenantId: string; username: string }): {
+    challengeNonce: string;
+    expiresAtMs: number;
+    lockout: {
+      isLocked: boolean;
+      remainingMs: number;
+      failedAttempts: number;
+      nextFailureDelayMs: number;
+      autoResetAtMs: number | null;
+      autoResetApplied: boolean;
+      policyLabel: string;
+    };
+  } {
+    const tenantId = normalizeTenant(params.tenantId);
+    const username = normalizeUsername(params.username);
+    const nowMs = this.now();
+    const challengeNonce = randomHex(32);
+    const expiresAtMs = nowMs + CHALLENGE_TTL_MS;
+
+    this.store.createChallenge({
+      nonceHex: challengeNonce,
+      tenantId,
+      username,
+      expiresAtMs,
+      createdAtMs: nowMs,
+    });
+
+    const account = this.store.findAccountByUsername(tenantId, username);
+    if (!account) {
+      // Do not reveal account non-existence or scene selection.
+      const defaultPolicy = LOCKOUT_PROFILES.enterprise;
+      return {
+        challengeNonce,
+        expiresAtMs,
+        lockout: {
+          isLocked: false,
+          remainingMs: 0,
+          failedAttempts: 0,
+          nextFailureDelayMs: this.wasm.lockoutDelayMs(defaultPolicy, 1),
+          autoResetAtMs: null,
+          autoResetApplied: false,
+          policyLabel: defaultPolicy.label,
+        },
+      };
+    }
+
+    const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const status = evaluateLockoutStatus(
+      this.wasm,
+      {
+        failedAttempts: account.failedAttempts,
+        lockedUntilMs: account.lockedUntilMs,
+        lastFailureMs: account.lastFailureMs,
+      },
+      policy,
+      nowMs,
+    );
+
+    if (status.autoResetApplied) {
+      this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+      this.store.appendAuditEvent({
+        accountId: account.id,
+        tenantId,
+        username,
+        eventType: "AUTO_RESET",
+        detail: { reason: "quiet_window_elapsed" },
+        createdAtMs: nowMs,
+      });
+    }
+
+    return {
+      challengeNonce,
+      expiresAtMs,
+      lockout: {
+        isLocked: status.isLocked,
+        remainingMs: status.remainingMs,
+        failedAttempts: status.state.failedAttempts,
+        nextFailureDelayMs: status.nextFailureDelayMs,
+        autoResetAtMs: status.autoResetAtMs,
+        autoResetApplied: status.autoResetApplied,
+        policyLabel: policy.label,
+      },
+    };
+  }
+
+  verify(params: {
+    tenantId: string;
+    username: string;
+    challengeNonce: string;
+    sequence: SequenceSubmission;
+  }): {
+    account: ReturnType<PazzleAuthService["toPublicAccount"]>;
+    sessionToken: string;
+    csrfToken: string;
+  } {
+    const tenantId = normalizeTenant(params.tenantId);
+    const username = normalizeUsername(params.username);
+    if (typeof params.challengeNonce !== "string" || !/^[0-9a-f]{64}$/.test(params.challengeNonce)) {
+      throw new ServiceError(400, "INVALID_CHALLENGE", "Challenge nonce is missing or invalid.");
+    }
+    const nowMs = this.now();
+    const consumed = this.store.consumeChallenge(params.challengeNonce, tenantId, username, nowMs);
+    if (!consumed) {
+      throw new ServiceError(
+        401,
+        "CHALLENGE_EXPIRED",
+        "Challenge expired or was already used. Request a fresh challenge and try again.",
+      );
+    }
+
+    const account = this.store.findAccountByUsername(tenantId, username);
+    const evalRes = this.wasm.evaluateSequence({
+      sceneId: params.sequence.sceneId,
+      useCadence: params.sequence.useCadence,
+      durationMs: params.sequence.durationMs,
+      tenantId,
+      username,
+      moves: params.sequence.moves,
+    });
+    if (!evalRes.ok) {
+      throw new ServiceError(400, "INVALID_SEQUENCE", "Sequence failed validation.");
+    }
+
+    if (!account) {
+      // Equalize timing against missing-account enumeration by running a dummy Argon2id pass.
+      const dummySalt = sha256Hex(`dummy-salt:${tenantId}:${username}`);
+      hashCommitment(evalRes.commitmentHex, dummySalt, this.secrets.pepperKey, this.secrets.argon2);
+      throw new ServiceError(401, "AUTH_FAILED", "Sequence verification failed.");
+    }
+
+    const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const currentStatus = evaluateLockoutStatus(
+      this.wasm,
+      {
+        failedAttempts: account.failedAttempts,
+        lockedUntilMs: account.lockedUntilMs,
+        lastFailureMs: account.lastFailureMs,
+      },
+      policy,
+      nowMs,
+    );
+
+    if (currentStatus.autoResetApplied) {
+      this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+      this.store.appendAuditEvent({
+        accountId: account.id,
+        tenantId,
+        username,
+        eventType: "AUTO_RESET",
+        detail: { reason: "quiet_window_elapsed" },
+        createdAtMs: nowMs,
+      });
+    }
+
+    if (currentStatus.isLocked) {
+      throw new ServiceError(
+        429,
+        "ACCOUNT_LOCKED",
+        "Account is temporarily locked due to repeated failed attempts. Wait for the countdown to clear.",
+        {
+          remainingMs: currentStatus.remainingMs,
+          lockedUntilMs: currentStatus.state.lockedUntilMs,
+          failedAttempts: currentStatus.state.failedAttempts,
+          autoResetAtMs: currentStatus.autoResetAtMs,
+        },
+      );
+    }
+
+    const matched = verifyCommitment(
+      evalRes.commitmentHex,
+      account.kdfSaltHex,
+      account.verifierHashHex,
+      this.secrets.pepperKey,
+      this.secrets.argon2,
+    );
+
+    if (!matched) {
+      const updated = applyLockoutFailure(
+        this.wasm,
+        currentStatus.state,
+        policy,
+        nowMs,
+      );
+      this.store.updateAccountLockout(
+        account.id,
+        updated.state.failedAttempts,
+        updated.state.lockedUntilMs,
+        updated.state.lastFailureMs,
+        nowMs,
+      );
+      this.store.appendAuditEvent({
+        accountId: account.id,
+        tenantId,
+        username,
+        eventType: updated.isLocked ? "LOCKOUT_TRIGGERED" : "AUTH_FAIL",
+        detail: {
+          failedAttempts: updated.state.failedAttempts,
+          lockoutMs: updated.remainingMs,
+        },
+        createdAtMs: nowMs,
+      });
+
+      const status = updated.isLocked ? 429 : 401;
+      const code = updated.isLocked ? "ACCOUNT_LOCKED" : "AUTH_FAILED";
+      const message = updated.isLocked
+        ? `Sequence did not match. Exponential backoff locked sign-in for ${Math.ceil(updated.remainingMs / 1000)}s.`
+        : "Sequence did not match. Check your scene, node order, gestures, and camera angles.";
+      throw new ServiceError(status, code, message, {
+        failedAttempts: updated.state.failedAttempts,
+        remainingMs: updated.remainingMs,
+        lockedUntilMs: updated.state.lockedUntilMs,
+        nextFailureDelayMs: updated.nextFailureDelayMs,
+        autoResetAtMs: updated.autoResetAtMs,
+      });
+    }
+
+    // Valid match: clear lockout counters and issue a fresh session.
+    this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+    this.store.appendAuditEvent({
+      accountId: account.id,
+      tenantId,
+      username,
+      eventType: "AUTH_SUCCESS",
+      detail: { durationMs: params.sequence.durationMs },
+      createdAtMs: nowMs,
+    });
+
+    const refreshed: AccountRecord = {
+      ...account,
+      failedAttempts: 0,
+      lockedUntilMs: 0,
+      lastFailureMs: 0,
+      updatedAtMs: nowMs,
+    };
+    const { sessionToken, csrfToken } = this.issueSession(refreshed, nowMs);
+    return {
+      account: this.toPublicAccount(refreshed, nowMs),
+      sessionToken,
+      csrfToken,
+    };
+  }
+
+  getAuthenticatedSession(rawSessionToken: string): {
+    session: SessionRecord;
+    account: ReturnType<PazzleAuthService["toPublicAccount"]>;
+    auditEvents: AuditEventRecord[];
+  } | null {
+    const nowMs = this.now();
+    const tokenHash = sha256Hex(rawSessionToken);
+    const session = this.store.findValidSession(tokenHash, nowMs);
+    if (!session) {
+      return null;
+    }
+    const account = this.store.findAccountById(session.accountId)!;
+    const auditEvents = this.store.listAuditEventsForAccount(account.id, 20);
+    return {
+      session,
+      account: this.toPublicAccount(account, nowMs),
+      auditEvents,
+    };
+  }
+
+  rotateSequence(params: {
+    session: SessionRecord;
+    currentSequence: SequenceSubmission;
+    newSequence: SequenceSubmission;
+  }): ReturnType<PazzleAuthService["toPublicAccount"]> {
+    const account = this.store.findAccountById(params.session.accountId);
+    if (!account) {
+      throw new ServiceError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
+    }
+    const curEval = this.wasm.evaluateSequence({
+      sceneId: params.currentSequence.sceneId,
+      useCadence: params.currentSequence.useCadence,
+      durationMs: params.currentSequence.durationMs,
+      tenantId: account.tenantId,
+      username: account.username,
+      moves: params.currentSequence.moves,
+    });
+    if (
+      !curEval.ok ||
+      !verifyCommitment(
+        curEval.commitmentHex,
+        account.kdfSaltHex,
+        account.verifierHashHex,
+        this.secrets.pepperKey,
+        this.secrets.argon2,
+      )
+    ) {
+      throw new ServiceError(401, "CURRENT_SEQUENCE_INVALID", "Current sequence did not match.");
+    }
+
+    const newEval = this.wasm.evaluateSequence({
+      sceneId: params.newSequence.sceneId,
+      useCadence: params.newSequence.useCadence,
+      durationMs: params.newSequence.durationMs,
+      tenantId: account.tenantId,
+      username: account.username,
+      moves: params.newSequence.moves,
+    });
+    const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    if (!newEval.ok || newEval.effectiveMinBits < policy.minEffectiveBits) {
+      throw new ServiceError(
+        422,
+        "WEAK_SEQUENCE",
+        `New sequence must reach at least ${policy.minEffectiveBits} effective bits.`,
+      );
+    }
+
+    const nowMs = this.now();
+    const saltHex = randomHex(32);
+    const verifierHashHex = hashCommitment(
+      newEval.commitmentHex,
+      saltHex,
+      this.secrets.pepperKey,
+      this.secrets.argon2,
+    );
+    const metadataEnc = encryptMetadata(
+      {
+        enrolledDurationMs: params.newSequence.durationMs,
+        uniqueNodes: newEval.uniqueNodes,
+        uniqueVerbs: newEval.uniqueVerbs,
+        uniqueSectors: newEval.uniqueSectors,
+        uniqueHarmonics: newEval.uniqueHarmonics,
+      },
+      this.secrets.encryptionKey,
+    );
+
+    this.store.updateAccountCredential({
+      id: account.id,
+      sceneId: params.newSequence.sceneId,
+      useCadence: params.newSequence.useCadence,
+      moveCount: newEval.moveCount,
+      effectiveBits: newEval.effectiveMinBits,
+      strengthTier: newEval.strengthTier,
+      kdfSaltHex: saltHex,
+      verifierHashHex,
+      metadataEnc,
+      updatedAtMs: nowMs,
+    });
+    this.store.appendAuditEvent({
+      accountId: account.id,
+      tenantId: account.tenantId,
+      username: account.username,
+      eventType: "ROTATE_SEQUENCE",
+      detail: { moveCount: newEval.moveCount, effectiveBits: Number(newEval.effectiveMinBits.toFixed(2)) },
+      createdAtMs: nowMs,
+    });
+
+    const updated = this.store.findAccountById(account.id)!;
+    return this.toPublicAccount(updated, nowMs);
+  }
+
+  updatePolicy(session: SessionRecord, profileId: LockoutProfileId): ReturnType<PazzleAuthService["toPublicAccount"]> {
+    const account = this.store.findAccountById(session.accountId);
+    if (!account) {
+      throw new ServiceError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
+    }
+    const nowMs = this.now();
+    this.store.updateAccountPolicy(account.id, profileId, nowMs);
+    this.store.appendAuditEvent({
+      accountId: account.id,
+      tenantId: account.tenantId,
+      username: account.username,
+      eventType: "POLICY_UPDATE",
+      detail: { profile: profileId },
+      createdAtMs: nowMs,
+    });
+    const updated = this.store.findAccountById(account.id)!;
+    return this.toPublicAccount(updated, nowMs);
+  }
+
+  logout(session: SessionRecord): void {
+    const nowMs = this.now();
+    this.store.revokeAllSessionsForAccount(session.accountId);
+    this.store.appendAuditEvent({
+      accountId: session.accountId,
+      tenantId: session.tenantId,
+      username: session.username,
+      eventType: "LOGOUT",
+      detail: {},
+      createdAtMs: nowMs,
+    });
+  }
+
+  deleteAccount(session: SessionRecord): void {
+    const nowMs = this.now();
+    this.store.revokeAllSessionsForAccount(session.accountId);
+    this.store.appendAuditEvent({
+      accountId: null,
+      tenantId: session.tenantId,
+      username: session.username,
+      eventType: "ACCOUNT_DELETED",
+      detail: {},
+      createdAtMs: nowMs,
+    });
+    this.store.deleteAccount(session.accountId);
+  }
+
+  private issueSession(account: AccountRecord, nowMs: number): { sessionToken: string; csrfToken: string } {
+    const sessionToken = randomHex(32);
+    const csrfToken = randomHex(32);
+    this.store.createSession({
+      tokenHashHex: sha256Hex(sessionToken),
+      accountId: account.id,
+      tenantId: account.tenantId,
+      username: account.username,
+      role: account.role,
+      csrfTokenHex: csrfToken,
+      expiresAtMs: nowMs + SESSION_TTL_MS,
+      createdAtMs: nowMs,
+      revoked: false,
+    });
+    return { sessionToken, csrfToken };
+  }
+
+  toPublicAccount(account: AccountRecord, nowMs: number) {
+    const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const lockout = evaluateLockoutStatus(
+      this.wasm,
+      {
+        failedAttempts: account.failedAttempts,
+        lockedUntilMs: account.lockedUntilMs,
+        lastFailureMs: account.lastFailureMs,
+      },
+      policy,
+      nowMs,
+    );
+    const metadata = decryptMetadata(account.metadataEnc, this.secrets.encryptionKey);
+    return {
+      id: account.id,
+      tenantId: account.tenantId,
+      usernameMasked: maskUsername(account.username),
+      displayName: account.displayName,
+      role: account.role,
+      sceneId: account.sceneId,
+      useCadence: account.useCadence,
+      moveCount: account.moveCount,
+      effectiveBits: account.effectiveBits,
+      strengthTier: account.strengthTier,
+      lockoutProfile: account.lockoutProfile,
+      policy,
+      lockout: {
+        isLocked: lockout.isLocked,
+        remainingMs: lockout.remainingMs,
+        failedAttempts: lockout.state.failedAttempts,
+        nextFailureDelayMs: lockout.nextFailureDelayMs,
+        autoResetAtMs: lockout.autoResetAtMs,
+      },
+      metadata,
+      createdAtMs: account.createdAtMs,
+      updatedAtMs: account.updatedAtMs,
+    };
+  }
+}

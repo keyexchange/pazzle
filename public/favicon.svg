@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg { fill: #1d4ed8; }
+    .ring { stroke: #dbeafe; }
+    .core { fill: #fbbf24; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0f2957; }
+      .ring { stroke: #60a5fa; }
+      .core { fill: #fcd34d; }
+    }
+  </style>
+  <rect class="bg" x="4" y="4" width="56" height="56" rx="14"/>
+  <polygon class="ring" points="32,12 50,24 50,42 32,52 14,42 14,24" fill="none" stroke-width="3" stroke-linejoin="round"/>
+  <circle class="core" cx="32" cy="30" r="6.5"/>
+  <path d="M32 36 L32 46 M32 42 L37 42" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+</svg>

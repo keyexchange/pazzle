@@ -1,0 +1,32 @@
+{
+  "name": "pazzle",
+  "version": "1.0.0",
+  "description": "3D spatial-action authentication replacing passwords with short playable sequences, Rust/WASM cryptography, and exponential backoff lockout.",
+  "type": "module",
+  "author": "Prof Ash <ash@keyexchange.org>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "server": "node server/index.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "0.177.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.0.9",
+    "@types/three": "0.177.0",
+    "@vitest/coverage-v8": "3.2.4",
+    "happy-dom": "18.0.1",
+    "typescript": "5.9.3",
+    "vite": "7.0.6",
+    "vitest": "3.2.4"
+  }
+}

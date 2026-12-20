@@ -1,0 +1,9 @@
+{
+  "profile": "full-product",
+  "spa_dir": "docs/site",
+  "brand_dirs": ["public"],
+  "coverage_reports": ["coverage/coverage-summary.json"],
+  "min_coverage": 100.0,
+  "allow_emails": ["ash@keyexchange.org"],
+  "exclude": ["package-lock.json", "Cargo.lock"]
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Pazzle prism key emblem">
+  <defs>
+    <linearGradient id="pz-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#0f2957"/>
+    </linearGradient>
+    <linearGradient id="pz-facet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#pz-bg)"/>
+  <polygon points="32,12 50,24 50,42 32,52 14,42 14,24" fill="none" stroke="#93c5fd" stroke-width="2.5" stroke-linejoin="round"/>
+  <polygon points="32,12 50,24 32,33 14,24" fill="#60a5fa" opacity="0.55"/>
+  <polygon points="32,33 50,24 50,42 32,52" fill="#2563eb" opacity="0.8"/>
+  <polygon points="32,33 14,24 14,42 32,52" fill="#1e3a8a" opacity="0.85"/>
+  <circle cx="32" cy="30" r="6" fill="url(#pz-facet)"/>
+  <path d="M32 36 L32 46 M32 42 L37 42" stroke="#fef3c7" stroke-width="2.8" stroke-linecap="round"/>
+</svg>

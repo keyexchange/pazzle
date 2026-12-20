@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    />
+    <title>Pazzle v1.0.0 — Architecture &amp; Mathematical Proof Docs</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#tldr">Skip to content</a>
+    <header class="doc-header">
+      <div class="doc-header-inner">
+        <div class="brand-group">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">Pazzle Docs</span>
+          <span class="version-badge">v1.0.0</span>
+        </div>
+        <div class="search-wrap" role="search">
+          <label class="sr-only" for="doc-search">Search documentation</label>
+          <input
+            id="doc-search"
+            type="search"
+            placeholder="Search proofs, API, lockout... (/)"
+            autocomplete="off"
+          />
+          <span id="search-count" class="search-count" aria-live="polite"></span>
+          <button id="search-clear" type="button" class="btn-subtle" hidden>Clear</button>
+        </div>
+        <div class="header-actions">
+          <button id="expand-all" type="button" class="btn-subtle" data-action="expand-all">Expand all</button>
+          <button id="collapse-all" type="button" class="btn-subtle" data-action="collapse-all">Collapse all</button>
+          <button id="theme-toggle" type="button" class="btn-primary" aria-label="Switch color theme">Dark mode</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="doc-main">
+      <section id="tldr" class="tldr-card" data-searchable="true">
+        <h1>TL;DR — Pazzle 3D Spatial-Action Authentication</h1>
+        <p class="lead">
+          Pazzle replaces typed text passwords with a short, repeatable sequence of 6 to 16 moves inside one of six
+          procedural 3D WebGL2 worlds—playable in under 10 seconds, canonicalized in Rust/WebAssembly, verified with
+          Argon2id in SQLite, and defended by exponential backoff lockout with quiet-window auto-reset.
+        </p>
+        <div class="kpi-row">
+          <div class="kpi-card">
+            <span class="kpi-label">Discrete states per move</span>
+            <strong class="kpi-value tabular">4,608</strong>
+            <span class="kpi-note">24 landmarks × 6 verbs × 8 sectors × 4 harmonics</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">8-move sequence (~6.8 s)</span>
+            <strong class="kpi-value tabular">99.94 bits</strong>
+            <span class="kpi-note">15.2-char random ASCII-95 equivalent (111.0 bits + cadence)</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">10-move sequence (~8.5 s)</span>
+            <strong class="kpi-value tabular">124.28 bits</strong>
+            <span class="kpi-note">18.9-char ASCII-95 equivalent (138.5 bits + cadence)</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">100-year online breach risk</span>
+            <strong class="kpi-value tabular">&le; 4.63 &times; 10<sup>-13</sup></strong>
+            <span class="kpi-note">Enterprise 60-bit floor under optimal burst-and-reset</span>
+          </div>
+        </div>
+      </section>
+
+      <p id="search-empty" class="empty-state" role="status" hidden>
+        No matching sections. Clear the search box to show all guides.
+      </p>
+
+      <section class="guide-section" aria-label="Core architecture and mathematical proof">
+        <details class="doc-panel" open data-searchable="true">
+          <summary>1. System Architecture &amp; Live Data Flow</summary>
+          <div class="panel-body">
+            <p>
+              Both the Vanilla TypeScript 3D client and the Node.js verification server load the exact same compiled
+              68.7 kB (67.1 KiB) Rust WebAssembly binary (<code>public/wasm/pazzle_core.wasm</code>). Canonical encoding,
+              human-bias-adjusted min-entropy scoring, and exponential lockout schedules are therefore bit-identical
+              across browser and backend.
+            </p>
+            <div id="arch-diagram-slot" class="viz-box"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel" open data-searchable="true">
+          <summary>2. Combinatorial Search Space &amp; Password Equivalency Proof</summary>
+          <div class="panel-body">
+            <p>
+              Selecting one of <code>S = 6</code> hidden 3D scenes adds <code>2.585 bits</code> because sign-in never
+              hints at the enrolled scene. Each move encodes <code>24 × 6 × 8 × 4 = 4,608</code> states
+              (<code>12.17 bits/move</code>), plus optional 3-tier cadence rhythm (<code>+1.585 bits/transition</code>).
+              Across 10,000 uniform trials in <code>pazzle_core.wasm</code>, 8-move sequences averaged
+              <code>84.96</code> conservative effective bits (100% pass rate at 60 bits), while 10,000 biased
+              static-camera sequences averaged <code>38.78</code> bits (100% rejected).
+            </p>
+            <div id="entropy-chart-slot" class="viz-box"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel" open data-searchable="true">
+          <summary>3. Exponential Backoff Lockout &amp; Optimal Burst-and-Reset Bound</summary>
+          <div class="panel-body">
+            <p>
+              After grace attempts, each consecutive failure multiplies lockout delay up to a 24-hour cap, and an
+              automatic quiet-window reset prevents permanent account griefing. Our Rust proof engine models both
+              continuous attacks and optimal burst-and-reset adversaries, bounding Enterprise accounts to at most
+              <code>533,810</code> online attempts across 100 years (19 attempts/day).
+            </p>
+            <div class="policy-switcher" role="group" aria-label="Select lockout policy for chart">
+              <button type="button" class="chip-btn" data-policy="enterprise" aria-pressed="true">Enterprise Standard</button>
+              <button type="button" class="chip-btn" data-policy="strict" aria-pressed="false">High Assurance</button>
+              <button type="button" class="chip-btn" data-policy="interactive" aria-pressed="false">Interactive Demo</button>
+            </div>
+            <div id="lockout-chart-slot" class="viz-box"></div>
+          </div>
+        </details>
+
+        <details class="doc-panel" data-searchable="true">
+          <summary>4. Six Procedural 3D Worlds &amp; WCAG 2.2 AA Controls</summary>
+          <div class="panel-body">
+            <p>
+              Users choose among <strong>Celestial Orrery</strong>, <strong>Kyoto Lantern Courtyard</strong>,
+              <strong>Clockwork Prism Vault</strong>, <strong>Bioluminescent Reef Trench</strong>,
+              <strong>Northern Lights Ridge</strong>, and <strong>Botanical Glasshouse</strong>. Every world exposes
+              24 sculpted landmarks with full keyboard navigation (<code>ArrowLeft</code>/<code>ArrowRight</code>,
+              <code>Enter</code>, <code>Q</code>/<code>E</code>/<code>W</code> camera orbit) and pauses continuous motion
+              when <code>prefers-reduced-motion: reduce</code> is set.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="drill-down" class="drill-section" aria-label="Technical drill-down">
+        <h2>Technical Drill-Down &amp; Specifications</h2>
+
+        <details class="doc-panel" data-searchable="true">
+          <summary>Verified Combinatorics &amp; Offline Argon2id Resistance Table</summary>
+          <div class="panel-body">
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Moves</th>
+                    <th>Spatial+Verb Bits</th>
+                    <th>With Cadence Bits</th>
+                    <th>ASCII-95 Equiv.</th>
+                    <th>Offline Expected Crack (10^6 Argon2id H/s)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td class="tabular">6</td><td class="tabular">75.60</td><td class="tabular">83.53</td><td class="tabular">11.5 – 12.7 chars</td><td class="tabular">9.1 × 10^8 years (at 75.6 bits)</td></tr>
+                  <tr><td class="tabular">8</td><td class="tabular">99.94</td><td class="tabular">111.04</td><td class="tabular">15.2 – 16.9 chars</td><td class="tabular">1.9 × 10^16 years (at 99.9 bits)</td></tr>
+                  <tr><td class="tabular">10</td><td class="tabular">124.28</td><td class="tabular">138.55</td><td class="tabular">18.9 – 21.1 chars</td><td class="tabular">4.1 × 10^23 years (at 124.3 bits)</td></tr>
+                  <tr><td class="tabular">16</td><td class="tabular">197.30</td><td class="tabular">221.08</td><td class="tabular">30.0 – 33.6 chars</td><td class="tabular">3.9 × 10^45 years (at 197.3 bits)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+
+        <details class="doc-panel" data-searchable="true">
+          <summary>Rust/WASM Binary Wire Format &amp; SQLite Persistence Schema</summary>
+          <div class="panel-body">
+            <pre class="code-block">[0]        scene_id (u8, 0..5)
+[1]        use_cadence (u8, 0 or 1)
+[2..6]     duration_ms (u32 big-endian, &lt;= 10000)
+[6..8]     tenant_len (u16 big-endian) + tenant UTF-8 bytes
+[..+2]     user_len (u16 big-endian) + username UTF-8 bytes
+[..+1]     move_count (u8, 6..16)
+[..+5*k]   moves: [node(0..23), verb(0..5), sector(0..7), harmonic(0..3), cadence(0..2)]</pre>
+            <p>
+              Server storage uses <code>node:sqlite</code> in WAL mode with four parameterized tables:
+              <code>accounts</code> (Argon2id verifier hash + AES-256-GCM metadata + lockout state),
+              <code>challenges</code> (60s single-use 256-bit nonces), <code>sessions</code> (SHA-256 session token
+              hashes with 30-minute expiry), and <code>audit_events</code> (structured security event history).
+            </p>
+          </div>
+        </details>
+
+        <details class="doc-panel" data-searchable="true">
+          <summary>HTTP API Endpoints &amp; Security Headers</summary>
+          <div class="panel-body">
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr><th>Method &amp; Route</th><th>CSRF</th><th>Auth</th><th>Purpose</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>GET /api/health</code></td><td>No</td><td>Public</td><td>Live version, WASM version, enrolled count</td></tr>
+                  <tr><td><code>GET /api/csrf</code></td><td>No</td><td>Public</td><td>Issues double-submit CSRF cookie and token</td></tr>
+                  <tr><td><code>GET /api/policies</code></td><td>No</td><td>Public</td><td>Lists lockout and min-entropy policy profiles</td></tr>
+                  <tr><td><code>POST /api/analyze</code></td><td>Yes</td><td>Public</td><td>Live WASM sequence strength evaluation</td></tr>
+                  <tr><td><code>POST /api/enroll</code></td><td>Yes</td><td>Public</td><td>Enrolls Argon2id credential + opens HttpOnly session</td></tr>
+                  <tr><td><code>POST /api/challenge</code></td><td>Yes</td><td>Public</td><td>Issues 60s single-use nonce + evaluates auto-reset</td></tr>
+                  <tr><td><code>POST /api/verify</code></td><td>Yes</td><td>Public</td><td>Verifies sequence, applies backoff lockout or opens session</td></tr>
+                  <tr><td><code>GET /api/session</code></td><td>No</td><td>Cookie</td><td>Returns masked account profile and SQLite audit log</td></tr>
+                  <tr><td><code>POST /api/account/rotate</code></td><td>Yes</td><td>Cookie</td><td>Replaces 3D sequence after verifying current sequence</td></tr>
+                  <tr><td><code>POST /api/account/policy</code></td><td>Yes</td><td>Cookie</td><td>Updates account lockout profile</td></tr>
+                  <tr><td><code>POST /api/logout</code></td><td>Yes</td><td>Cookie</td><td>Revokes all account sessions and clears cookie</td></tr>
+                  <tr><td><code>DELETE /api/account</code></td><td>Yes</td><td>Cookie</td><td>Revokes sessions and removes account permanently</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+
+        <details class="doc-panel" data-searchable="true">
+          <summary>Architecture Decision Records (ADR-0001 to ADR-0003)</summary>
+          <div class="panel-body">
+            <ul>
+              <li><strong>ADR-0001:</strong> Vanilla TypeScript SPA + Three.js WebGL2 + zero-dependency Rust/WASM shared core.</li>
+              <li><strong>ADR-0002:</strong> Node built-in <code>node:sqlite</code> WAL persistence + <code>Argon2id</code> + <code>AES-256-GCM</code> + <code>HttpOnly</code> sessions.</li>
+              <li><strong>ADR-0003:</strong> Dual entropy metric (combinatorial ceiling + bias-adjusted min-entropy floor) paired with burst-aware exponential backoff lockout.</li>
+            </ul>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <footer class="doc-footer">
+      <p>Pazzle v1.0.0 · Author: Prof Ash (ash@keyexchange.org) · MIT License</p>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

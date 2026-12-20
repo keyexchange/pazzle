@@ -1,0 +1,31 @@
+.PHONY: rust-image build-wasm test-rust check-rust build test coverage serve clean
+
+RUST_IMAGE := localhost/pazzle-rust-wasm:1.0.0
+
+rust-image:
+	podman build -t $(RUST_IMAGE) -f containers/Containerfile.rust .
+
+check-rust:
+	cargo check --workspace --tests
+
+test-rust:
+	podman run --rm -v "$(CURDIR)":/workspace:Z -w /workspace $(RUST_IMAGE) cargo test --workspace -- --nocapture
+
+build-wasm:
+	podman run --rm -v "$(CURDIR)":/workspace:Z -w /workspace $(RUST_IMAGE) \
+		sh -c "cargo build -p pazzle-core --target wasm32-unknown-unknown --release && mkdir -p public/wasm && cp target/wasm32-unknown-unknown/release/pazzle_core.wasm public/wasm/pazzle_core.wasm"
+
+build: build-wasm
+	npm run build
+
+test:
+	npm test
+
+coverage:
+	npm run test:coverage
+
+serve:
+	node server/index.ts
+
+clean:
+	rm -rf dist coverage target .pazzle-data

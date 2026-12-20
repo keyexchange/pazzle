@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+coverage/
+.pazzle-data/
+archive/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+status_ledger.json
+.DS_Store
