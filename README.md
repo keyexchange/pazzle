@@ -1,7 +1,7 @@
-# Pazzle (`v2.1.0`)
+# Pazzle (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)  
-**Version:** `2.1.0` (SemVer 2.0.0)  
+**Version:** `2.2.0` (SemVer 2.0.0)  
 **Live:** [https://pazzle.org](https://pazzle.org) (with `https://keyexchange.org/pazzle` redirecting there)  
 **License:** [MIT](LICENSE)
 
@@ -23,7 +23,7 @@ Each palace has 24 stations along a numbered clockwise walk, grouped in 4 zones 
 
 A Rust and WebAssembly core (`crates/pazzle-core`) canonicalizes every sequence, computes a bias-adjusted effective entropy, and models the exponential lockout. A Node.js verifier stores only peppered Argon2id verifiers (`64 MiB`, `3 passes`) with per-account 256-bit salts, and encrypts account metadata with AES-256-GCM.
 
-All figures below come from `make math-tables`, which runs the built `public/wasm/pazzle_core.wasm` (SHA-256 `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`).
+All figures below come from `make math-tables`, which runs the built `public/wasm/pazzle_core.wasm` (SHA-256 `b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80`).
 
 | Moves | Protocol 1 ceiling | Protocol 2 ceiling | Protocol 1 + rhythm | Protocol 2 + rhythm | Protocol 2 as random ASCII-95 password |
 |---:|---:|---:|---:|---:|---:|
@@ -47,6 +47,20 @@ Version 2.1.0 adds a **Generate** tab that turns a memorized palace journey into
 5. **BLAKE3** `derive_key` separated by normalized website/label and rotation counter (`hex64`, `b64url43`, `strong32`, and `alnum20` with a below-128-bit warning; the full 64-hex BLAKE3 hash is always available).
 
 Birthday collision upper bound for 256-bit outputs is `P <= n^2 / 2^257` (`4.32 × 10^-42` across `10^18` outputs). Full details and limits are in [ADR-0006](docs/adr/ADR-0006-key-derivation.md).
+
+## Random journey (`v2.2.0`)
+
+Not sure what journey to pick? Version 2.2.0 adds a **Random journey** card to the **Generate** tab (and a smaller **Suggest a random journey** button on the Enroll study step). Choose a target strength (64, 80, 100, 128, 160, 192 or 256 bits; 128 by default) and whether to keep your current place or pick one at random. Pazzle then draws every station, thing, action, glow and camera view with the browser's `crypto.getRandomValues`, using rejection sampling so every value is equally likely.
+
+| Target | Moves | True bits, place kept | True bits, random place |
+|---:|---:|---:|---:|
+| 64, 80 or 100 | 6 | `100.53` | `103.85` |
+| 128 | 8 | `134.04` | `137.36` |
+| 160 | 10 | `167.55` | `170.87` |
+| 192 | 12 | `201.06` | `204.38` |
+| 256 | 16 | `268.08` | `271.40` |
+
+Because the draw is uniform, the true strength is the full combinatorial count; the card also shows the live strength meter's lower estimate and explains why it is lower (the meter assumes a person chose the journey). The card lists each move in plain words with a one-line story to help you remember it, can walk the route in the 3D scene, and can copy or save a study card. **Use this journey and generate** runs the normal generator pipeline, so replaying the same journey by hand later gives exactly the same BLAKE3 output. Anyone who sees the study card can rebuild your password, and rolling again discards the old journey. The Rust/WASM core only changed its version number (`wasmCoreVersion` is now `2.2.0`); its cryptography and math are the same. Details: [user guide](docs/user-guide.md) and [mathematical proof, section 8](docs/mathematical-proof.md).
 
 ## Quickstart
 
@@ -79,8 +93,9 @@ To serve everything under one path segment (for example behind a reverse proxy),
 
 | Component | Path | Status | Verification |
 |---|---|---|---|
-| Rust/WASM core, protocols 1, 2 and generator | `crates/pazzle-core/` | `IMPLEMENTED` | `make test-rust` in Podman; 24 tests incl. RFC 9497, RFC 9106, and BLAKE3 vectors; core version `2.1.0` |
+| Rust/WASM core, protocols 1, 2 and generator | `crates/pazzle-core/` | `IMPLEMENTED` | `make test-rust` in Podman; 24 tests incl. RFC 9497, RFC 9106, and BLAKE3 vectors; core version `2.2.0` |
 | Password generator & TOTP API | `server/generatorService.ts`, `server/totp.ts` | `IMPLEMENTED` | RFC 6238 Appendix B (6/6 vectors), HTTP end-to-end tests with lockout, decoys, and recovery codes |
+| Random journey generator | `src/core/randomJourney.ts`, `src/ui/randomJourneyUi.ts` | `IMPLEMENTED` | Rejection-sampling bias tests, UI tests, and `tests/functional/random-journey-flow.test.ts` (random journey and the same journey placed by hand give the same BLAKE3 output) |
 | Cloudflare Pages + D1 worker | `deploy/cloudflare/` | `IMPLEMENTED` | Live deployment for `pazzle.org`; sign-in uses WebCrypto PBKDF2-SHA256 (100k), generator Argon2id stays client-side |
 | Protocol 1 byte-for-byte compatibility | `tests/regression/v1-compat.test.ts` | `IMPLEMENTED` | 396 routes compared against the archived 1.0.0 WASM |
 | Node.js verifier, SQLite, protocol per account | `server/` | `IMPLEMENTED` | `tests/functional/protocol-v2-flow.test.ts` enrolls and signs in with both protocols |

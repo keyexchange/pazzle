@@ -1,5 +1,5 @@
 /**
- * Pazzle 2.1.0 Cloudflare Pages Edge Worker entrypoint.
+ * Pazzle 2.2.0 Cloudflare Pages Edge Worker entrypoint.
  * Author: Prof Ash (ash@keyexchange.org)
  */
 import wasmModule from "./pazzle_core.wasm";

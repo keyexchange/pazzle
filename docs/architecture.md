@@ -1,4 +1,4 @@
-# Pazzle architecture (`v2.1.0`)
+# Pazzle architecture (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -61,6 +61,7 @@ flowchart TB
 | Sequence capture | `src/core/sequenceRecorder.ts` | 10-second window, move bounds, cadence buckets, undo and reset for both protocols | `IMPLEMENTED` |
 | Study and practice | `src/core/rehearsal.ts` | Compares a blind practice run with the studied journey on the device, with no server call | `IMPLEMENTED` |
 | Web app | `src/main.ts`, `src/ui/` | Enroll, Sign in, Math & Lockout Lab, live entropy panel, account vault | `IMPLEMENTED` |
+| Random journey | `src/core/randomJourney.ts`, `src/ui/randomJourneyUi.ts` | Builds a uniformly random protocol 2 journey for a target strength with `crypto.getRandomValues` and rejection sampling, shows true and estimated strength, a study card, a guided walk, and hands the journey to the normal generator pipeline (`v2.2.0`) | `IMPLEMENTED` |
 | Rust/WASM core | `crates/pazzle-core/` | `#![deny(unsafe_code)]`, zero-WASM-import canonicalizer for both protocols, SHA-256, HMAC-SHA256, constant-time compare, bias-adjusted entropy, lockout state machine, and pinned `v2.1.0` generator primitives (`voprf`, `argon2`, `blake3`, `qrcode`, `zeroize`) | `IMPLEMENTED` |
 | API and auth | `server/app.ts`, `server/authService.ts` | Strict CSP, security headers, CSRF double-submit, per-IP rate limiting, challenge nonces, HttpOnly sessions, protocol validation, ownership checks | `IMPLEMENTED` |
 | Crypto and persistence | `server/crypto.ts`, `server/db.ts`, `server/lockout.ts` | `node:sqlite` WAL storage, parameterized queries, Argon2id (`64 MiB, t=3`), AES-256-GCM metadata, durable lockout with auto-reset, idempotent `protocol` column migration | `IMPLEMENTED` |
@@ -101,3 +102,14 @@ sequenceDiagram
 | `challenges` | Single-use 256-bit anti-replay nonces | `nonce_hex` (60 s TTL, consumed once) | `IMPLEMENTED` |
 | `sessions` | 30-minute authenticated sessions | `token_hash_hex` (SHA-256 only; the raw token is never stored) | `IMPLEMENTED` |
 | `audit_events` | Security event trail per account | No raw sequences, tokens or secrets are logged | `IMPLEMENTED` |
+
+## Random journey design notes (`v2.2.0`)
+
+These are component-level choices, recorded here rather than in an ADR because none of them changes a protocol, a stored format or a cross-component contract.
+
+- **Randomness.** `crypto.getRandomValues` only, one 32-bit word per draw. Each field uses rejection sampling (`u < floor(2^32 / n) · n`, then `u mod n`) instead of `u mod n` or scaling a float, both of which bias small ranges. After 64 rejections in a row the generator stops with an error; with a working source that never happens in practice. The source is injected (`BootstrapOptions.randomSource`) so tests can use a seeded generator.
+- **Move count.** `max(6, ceil(target / log2(110,592)))`, capped at 16, computed from the core's `statesPerMove(2)`. Palace bits are not used to reach the target, so "Keep current place" still meets it.
+- **Entropy reporting.** The palace is byte 1 of the canonical bytes, so a random palace adds `log2(10)` bits; the core's `combinatorialBits(k, false, 2)` already includes that term. With the place kept, the true figure is `k · log2(110,592)`. The meter's bias-adjusted estimate is shown alongside for comparison only.
+- **One pipeline.** "Use this journey and generate" records the moves into the same untimed, rhythm-off recorder the Generate tab uses, clears any cached root from an earlier journey, and calls the same submit path. There is no separate hash. In the Generate scene the things stay hidden, except while **Show me the walk** is running; they are hidden again as soon as the walk ends or is stopped.
+- **No persistence.** The journey lives only in page memory. Signing out, rolling again or discarding clears it. Copy and Save are explicit actions with a sensitivity warning.
+

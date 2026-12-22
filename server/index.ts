@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { APP_VERSION } from "../src/core/version.ts";
 import { PazzleWasmEngine } from "../src/wasm/loader.ts";
 import { createRequestHandler, normalizeBasePath } from "./app.ts";
 import { PazzleAuthService } from "./authService.ts";
@@ -53,7 +54,7 @@ async function start(): Promise<void> {
 
   server.listen(port, host, () => {
     const mount = normalizeBasePath(process.env.PAZZLE_BASE_PATH);
-    console.log(`Pazzle server v2.1.0 listening on http://${host}:${port}${mount}/ (WASM ${wasm.versionString()})`);
+    console.log(`Pazzle server v${APP_VERSION} listening on http://${host}:${port}${mount}/ (WASM ${wasm.versionString()})`);
   });
 
   const shutdown = (): void => {

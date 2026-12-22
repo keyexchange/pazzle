@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Replacing Passwords With a Short Walk in 3D: Introducing Pazzle</title>
+</head>
+<body>
+<p><strong>Try it live (test accounts only):</strong> <a href="https://pazzle.org">https://pazzle.org</a> (also reachable at <a href="https://keyexchange.org/pazzle">https://keyexchange.org/pazzle</a>)<br>
+<strong>Interactive docs and math:</strong> <a href="https://pazzle.org/docs/">https://pazzle.org/docs/</a><br>
+<strong>Source code (MIT):</strong> <a href="https://github.com/keyexchange/pazzle">https://github.com/keyexchange/pazzle</a></p>
+<p>Most passwords fail for a simple, human reason: we are bad at memorizing long strings of unrelated characters, and we are good at remembering places and scenes.</p>
+<p>Pazzle is an open-source research prototype I built to test a different approach. Instead of typing a random string, you pick one of ten familiar 3D places—like a market street, harbor beach, kitchen, or museum hall—and play out a short, memorized walk by placing everyday objects and characters at numbered stations and having each one do something.</p>
+<p>With v2.1.0, Pazzle also works as a deterministic <strong>256-bit BLAKE3</strong> password and token generator with optional <strong>Google Authenticator (TOTP)</strong> protection, so you can walk your scene at pazzle.org, get a unique password for any website or API, and copy, inspect, or save it straight into an existing login box.</p>
+<h2>Why memory palaces instead of random strings</h2>
+<p>Memory competitors do not memorize thousands of digits by staring at them. They use the method of loci: anchoring vivid, concrete items along a familiar physical route so spatial memory does the heavy lifting.</p>
+<p>In Pazzle&#x27;s protocol 2 format, each of the 10 scenes has:</p>
+<ul>
+<li><strong>24 stations</strong> arranged along a numbered clockwise walk</li>
+<li><strong>24 scene-specific objects or characters</strong></li>
+<li><strong>6 actions</strong> (Stand, Spin, Hop, Topple, Grow, Float)</li>
+<li><strong>8 camera views</strong></li>
+<li><strong>4 glow tints</strong> (Gold, Rose, Sea, Leaf)</li>
+</ul>
+<p>That gives 24 x 24 x 6 x 8 x 4 = 110,592 distinct states per move (roughly 16.75 bits per move if chosen uniformly at random). A sequence can be 6 to 16 moves long. Because a practiced palace move takes two pointing steps (picking a thing and a station), a practiced 6-move walk fits in roughly 5 to 10 seconds by a Fitts&#x27;s-law estimate; longer walks give more headroom and take a bit more practice.</p>
+<p>You build your route in <strong>Study</strong> mode with no timer, rehearse it blind in <strong>Practice</strong> mode, and then <strong>Enroll</strong> it.</p>
+<p><strong>[DELETE THIS LINE AND INSERT 02-harbor-beach-dark.png]</strong></p>
+<h2>Turning a 3D walk into a site-specific BLAKE3 hash</h2>
+<p>Nobody wants to rewrite every website&#x27;s login page just to try a new sign-in idea. The <strong>Generate</strong> tab turns your memorized walk into a full 256-bit BLAKE3 hash (64 hex characters by default, or 43 base64url characters, plus 32-character and 20-character formats for legacy sites) without sending your generator walk to the server.</p>
+<p>Here is what happens step by step when you click <strong>Generate</strong>:</p>
+<ol>
+<li><strong>Canonicalize locally (untimed).</strong> Your walk is encoded into deterministic bytes in a Rust core compiled to WebAssembly. Rhythm timing is forced off during generation so typing slightly faster or slower never changes a password.</li>
+<li><strong>Blinded server evaluation (OPRF, RFC 9497).</strong> Your browser blinds the encoded walk using ristretto255-SHA512 and sends only the blinded point. The server evaluates it with your account&#x27;s AES-256-GCM encrypted key and returns the blinded result. The server never sees the generator walk.</li>
+<li><strong>Optional Google Authenticator check before evaluation.</strong> If you turn on 6-digit TOTP (RFC 6238, SHA-1, 30-second steps), the server rejects missing, invalid, or replayed codes <em>before</em> evaluating the OPRF step. The setup QR code is drawn locally in your browser as SVG (never sent to a third-party QR service), alongside 8 hashed one-time recovery codes.</li>
+<li><strong>Memory-hard stretching in your browser (Argon2id, RFC 9106).</strong> After unblinding, your browser runs Argon2id (64 MiB, 3 passes, p = 1) salted with a <strong>persistent</strong> 256-bit per-account seed—not a per-session seed, so your passwords stay reproducible tomorrow. Pazzle also turns that seed into a visible personal marker (a specific place, item, glow tint, path cue, and 8-hex tag) so you can recognize your own seed at a glance.</li>
+<li><strong>Per-site derivation (BLAKE3).</strong> BLAKE3 derive_key expands the 32-byte root key using the normalized website host (or free-form label) and a rotation counter. Output stays hidden by default, with explicit <strong>See</strong>, <strong>Copy</strong> (with a 30-second best-effort clipboard clear), and <strong>Save .txt</strong> buttons. Even when you pick a shorter format like 20 letters and digits, Pazzle warns that it is below 128 bits and still keeps the full 256-bit BLAKE3 hash right below it.</li>
+</ol>
+<p><strong>[DELETE THIS LINE AND INSERT 03-generate-blake3-hash.png]</strong></p>
+<p><strong>[DELETE THIS LINE AND INSERT 04-vault-totp-qr.png]</strong></p>
+<h2>The math and the honest limits</h2>
+<p>Every figure in the <strong>Math &amp; Lockout Lab</strong> tab and in the repository&#x27;s proof document is computed directly by the shipped WebAssembly binary (verified against official BLAKE3, RFC 9106, RFC 9497, and RFC 6238 test vectors):</p>
+<ul>
+<li><strong>Combinatorial ceiling (8 moves, untimed):</strong> 137.36 bits (2.24 x 10^41 sequences).</li>
+<li><strong>Bias-adjusted estimates (10,000 simulated 8-move walks):</strong> uniform mean 119.34 bits (median 119.60); following the numbered walk order with varied items/actions/views/tints drops the mean to 107.57 bits; a careless walk-order journey with heavy repetition drops to 65.88 bits.</li>
+<li><strong>Collision probability (birthday bound):</strong> At 256 bits (hex64 or b64url43), the upper bound on a collision across 10^9 derived outputs is 4.32 x 10^-60, and across 10^18 outputs it is 4.32 x 10^-42. Collisions are not the real risk; choosing a predictable walk is.</li>
+<li><strong>Lockout:</strong> Failed attempts trigger exponential backoff with a quiet-window auto-reset, bounded on the server separately for sign-in and password generation. Unknown accounts return deterministic decoys on evaluation.</li>
+</ul>
+<p><strong>[DELETE THIS LINE AND INSERT 05-math-lockout-lab.png]</strong></p>
+<p>Just as important, here is what Pazzle is <strong>not</strong> yet:</p>
+<ul>
+<li><strong>Not audited.</strong> It has not had an independent third-party security review or a human-factors user study. Do not use it to protect real production accounts or sensitive assets yet—use test accounts only.</li>
+<li><strong>Not immune to human bias or shoulder surfing.</strong> Human-chosen scenes and routes are significantly weaker than the uniform math ceiling. Anyone who films your screen can replay a visible walk, and a pasted password is not bound to the target site&#x27;s origin the way a passkey or WebAuthn credential is.</li>
+<li><strong>Cloudflare edge sign-in KDF difference.</strong> The self-hosted Node.js server stores sign-in verifiers with peppered Argon2id (64 MiB, 3 passes). On the live Cloudflare Pages demo at pazzle.org, Cloudflare Workers caps WebCrypto PBKDF2 at 100,000 iterations, so sign-in verifiers use PBKDF2-SHA256 (100,000 iterations), while the password generator&#x27;s Argon2id (64 MiB, 3 passes) still runs entirely in your browser.</li>
+<li><strong>Server-assisted, not purely offline.</strong> Keeping your passwords protected against offline guessing if you pick a shorter walk relies on the per-account OPRF key stored on the server. If you reset your generator seed or lose access to both your authenticator and recovery codes, old derived passwords cannot be reconstructed.</li>
+</ul>
+<h2>Try it, break it, and help improve it</h2>
+<p>Pazzle is licensed under MIT and runs either at <strong><a href="https://pazzle.org">https://pazzle.org</a></strong> (with <strong><a href="https://keyexchange.org/pazzle">https://keyexchange.org/pazzle</a></strong> redirecting there) or locally on your own machine with Node.js, SQLite, and Podman. It works on desktop and mobile browsers alike.</p>
+<p><strong>[DELETE THIS LINE AND INSERT 06-mobile-390.png]</strong></p>
+<p>If you enjoy applied cryptography, authentication usability, memory science, or 3D web engineering, I would love your feedback:</p>
+<ul>
+<li><strong>Try a test account</strong> at <a href="https://pazzle.org">https://pazzle.org</a> and see how quickly you can recall a 6- to 8-move walk the next day.</li>
+<li><strong>Read the math, ADRs, and threat model</strong> at <a href="https://pazzle.org/docs/">https://pazzle.org/docs/</a> and in the repository at <a href="https://github.com/keyexchange/pazzle">https://github.com/keyexchange/pazzle</a>.</li>
+<li><strong>Look for flaws.</strong> Check the Rust/WASM core (crates/pazzle-core), the OPRF/TOTP/lockout logic, or the Cloudflare Worker adapter, and open an issue or pull request on GitHub.</li>
+</ul>
+<p>What kind of authentication experience do you actually find yourself remembering—and trusting—a month later?</p>
+<p><em>Tags: #cybersecurity #authentication #cryptography #webassembly #rust #opensource #blake3 #infosec</em></p>
+</body>
+</html>

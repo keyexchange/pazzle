@@ -84,7 +84,7 @@ describe("Protocol 1 byte and number parity with the 1.0.0 WASM build", () => {
 
   it("loads two different builds", () => {
     expect(legacy.versionString()).toBe("1.0.0");
-    expect(current.versionString()).toBe("2.1.0");
+    expect(current.versionString()).toBe("2.2.0");
     expect(legacy.supportsPalaces()).toBe(false);
     expect(current.supportsPalaces()).toBe(true);
   });

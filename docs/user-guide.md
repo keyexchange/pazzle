@@ -1,4 +1,4 @@
-# Pazzle user guide (`v2.1.0`)
+# Pazzle user guide (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -80,3 +80,25 @@ The **Math & Lockout Lab** tab shows the live numbers from the WebAssembly core 
 4. Click **Open Generate to confirm**, choose your palace, place 6 to 16 moves (rhythm is off and there is no 10-second timer here), enter your 6-digit code if enabled, and click **Confirm setup**. Remember the two **key-check words** shown once active.
 5. On any future visit, open **Generate**, enter your organization, username, authenticator code (if turned on), website address (or switch to **Free label** for API tokens), rotation counter, and output format, then replay your journey and click **Generate**.
 6. Use **Copy** (clears clipboard after 30 seconds if unchanged), **See / Hide**, or **Save .txt** (explicit plain-text download; never automatic) on either the selected format or the **Full BLAKE3 hash (256-bit)** row. Always check the two key-check words and the target website address before pasting.
+
+## Random journey (`v2.2.0`)
+
+A journey you make up yourself tends to follow habits that make it easier to guess. The **Random journey** card picks everything for you.
+
+1. Open **Generate**. Below the generator controls you will find the **Random journey** card.
+2. Pick a **Target strength**. Each option shows how many moves it needs: 64 to 100 bits use 6 moves, 128 bits (the default) uses 8, 160 uses 10, 192 uses 12 and 256 uses 16.
+3. Choose **Random place** (the default, which adds about 3.3 bits) or **Keep** your current place.
+4. Click **Roll a random journey**. The card lists every move in plain words, for example "1. Station 5, Flour sack crate: Florist, Spin, Gold glow, view North high" in Market Street, with a short story under each one ("At the flour sack crate, the florist spins round and round, glowing gold. You watch from the north, high up.").
+5. Click **Show me the walk** to see the things placed in the 3D scene while the camera walks the route. Walk it as often as you like.
+6. To use it as a password journey, click **Use this journey to confirm setup** (when your generator is waiting for its first journey) or **Use this journey and generate** (when it is already active). This runs the normal generator, so the result is exactly what you will get later by replaying the journey by hand: same place, same moves, same camera views.
+
+The card shows two numbers. **True strength** is the real figure for a random draw: every move adds about 16.75 bits, and a random place adds about 3.3 bits more. The **live strength meter** shows a lower number because it assumes a person chose the journey and discounts common habits; a fair random draw has no such habits, so the true strength is the one to trust.
+
+Things to know:
+
+- You still have to remember the journey. Learn it with the list and stories, or store the study card as carefully as a password. Anyone who sees the card can rebuild every password it produces.
+- **Copy study card** clears the clipboard after 30 seconds if it has not changed. If you close the tab before then, the clipboard is left as it is, so clear it yourself. **Save .txt** writes a plain text file; delete it once you know the journey.
+- **Roll a new one** and **Discard** throw the old journey away for good. There is no way to get it back.
+- If your generator is already active with a different journey, a new random journey will not match its key check, and the mismatch counts as a failed attempt toward the lockout. Reset the generator in **Vault** first if you want to switch.
+- If you are not signed in, or have not set up the generator in **Vault**, you can still roll, study and save a journey; the password step needs the server and a set-up generator.
+- On the **Enroll** study step, **Suggest a random journey** puts a random journey into your study journey (rhythm is turned off). Practice it until you can repeat it within 10 seconds, then enroll.

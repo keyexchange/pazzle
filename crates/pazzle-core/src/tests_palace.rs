@@ -395,5 +395,5 @@ fn palace_wasm_abi_roundtrip_and_errors() {
     assert_eq!(pazzle_eval_payload(), 4);
     push_payload(6, false, 6_400, b"t", b"u", 8, &v1);
     assert_eq!(pazzle_eval_payload(), 5);
-    assert_eq!(pazzle_version_packed(), 0x0002_0100);
+    assert_eq!(pazzle_version_packed(), 0x0002_0200);
 }

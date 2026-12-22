@@ -11,9 +11,9 @@
     <meta name="author" content="Prof Ash (ash@keyexchange.org)" />
     <meta
       name="description"
-      content="Pazzle 2.1.0 documentation: sign in with a short memorized 3D journey or derive site-specific 256-bit BLAKE3 passwords. How it works, the math, lockout and the API."
+      content="Pazzle 2.2.0 documentation: sign in with a short memorized 3D journey or derive site-specific 256-bit BLAKE3 passwords. How it works, the math, lockout and the API."
     />
-    <title>Pazzle 2.1.0 documentation</title>
+    <title>Pazzle 2.2.0 documentation</title>
     <link rel="stylesheet" href="./styles.css" />
     <script src="./app.js" defer></script>
   </head>
@@ -211,6 +211,25 @@ npm run server
               <li><strong>Enroll.</strong> When the journey is strong enough for your lockout policy, the server stores a verifier for it.</li>
               <li><strong>Sign in.</strong> Pick the same place and perform the same journey within 10 seconds.</li>
             </ol>
+          </div>
+        </details>
+        <details class="doc-panel">
+          <summary>Random journey</summary>
+          <div class="panel-body">
+            <p>
+              New in 2.2.0. The Random journey card on the Generate tab (and Suggest a random journey on the Enroll
+              study step) picks the place, stations, things, actions, glows and camera views for you. Choose a target
+              strength from 64 to 256 bits (128 by default); Pazzle adds moves until the target is reached, from 6 up
+              to 16. Every choice comes from the browser's cryptographic random generator with rejection sampling, so
+              every value is equally likely.
+            </p>
+            <p>
+              Because the draw is fair, its true strength is the full count: about 16.75 bits per move, plus about
+              3.32 bits when the place is picked at random. The live strength meter shows a lower number because it
+              assumes a person chose the journey. The card lists each move in plain words with a short story, can walk
+              the route in 3D, and can copy or save a study card. Anyone who sees that card can rebuild your password.
+              Using the journey runs the normal generator, so replaying it by hand later gives the same BLAKE3 output.
+            </p>
           </div>
         </details>
       </section>
@@ -511,11 +530,11 @@ npm run server
             <h3 class="sub-title">Health response</h3>
             <div class="table-scroll">
               <table>
-                <thead><tr><th scope="col">Field</th><th scope="col">Value in 2.1.0</th></tr></thead>
+                <thead><tr><th scope="col">Field</th><th scope="col">Value in 2.2.0</th></tr></thead>
                 <tbody>
                   <tr><td><code>status</code></td><td><code>"ok"</code></td></tr>
-                  <tr><td><code>version</code></td><td><code>"2.1.0"</code></td></tr>
-                  <tr><td><code>wasmCoreVersion</code></td><td>Version reported by the loaded core, <code>"2.1.0"</code> for this build</td></tr>
+                  <tr><td><code>version</code></td><td><code>"2.2.0"</code></td></tr>
+                  <tr><td><code>wasmCoreVersion</code></td><td>Version reported by the loaded core, <code>"2.2.0"</code> for this build</td></tr>
                   <tr><td><code>statesPerMove</code></td><td class="tabular"><code>4608</code></td></tr>
                   <tr><td><code>palaceStatesPerMove</code></td><td class="tabular"><code>110592</code></td></tr>
                   <tr><td><code>protocols</code></td><td><code>[1, 2]</code></td></tr>
@@ -628,12 +647,14 @@ then k x 6  locus, item, action, view, tint, cadence</code></pre>
           <div class="panel-body">
             <ul>
               <li>Command: <code>make math-tables</code></li>
-              <li>Core: <code>public/wasm/pazzle_core.wasm</code>, 206,559 bytes (81,638 bytes gzipped), version 2.1.0</li>
-              <li>SHA-256: <code class="break">b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18</code></li>
+              <li>Core: <code>public/wasm/pazzle_core.wasm</code>, 206,559 bytes (81,644 bytes gzipped), version 2.2.0</li>
+              <li>SHA-256: <code class="break">b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80</code></li>
               <li>Monte Carlo seed 20261220 (mulberry32), 10,000 trials per cohort</li>
             </ul>
             <h3 class="sub-title">Cross-checks run by the generator</h3>
             <div class="table-slot" data-gen="checks"></div>
+            <h3 class="sub-title">Random journey strength targets</h3>
+            <div class="table-slot" data-gen="random-journey"></div>
           </div>
         </details>
 
@@ -669,7 +690,7 @@ tests/                Unit, functional, regression and security tests</code></pr
     </main>
 
     <footer class="doc-footer">
-      <p>Pazzle 2.1.0 · Prof Ash (ash@keyexchange.org) · MIT License · pazzle.org</p>
+      <p>Pazzle 2.2.0 · Prof Ash (ash@keyexchange.org) · MIT License · pazzle.org</p>
     </footer>
   </body>
 </html>

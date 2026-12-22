@@ -114,8 +114,8 @@ describe("Cloudflare Pages Worker (workerCore.js)", () => {
     expect(rHealth.status).toBe(200);
     expect(await rHealth.json()).toMatchObject({
       status: "ok",
-      version: "2.1.0",
-      wasmCoreVersion: "2.1.0",
+      version: "2.2.0",
+      wasmCoreVersion: "2.2.0",
       generator: true,
       runtime: "cloudflare-pages-d1",
       signInKdf: "pbkdf2-sha256-100000",

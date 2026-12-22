@@ -37,7 +37,9 @@ beforeAll(async () => {
 describe("PazzleWasmEngine (Rust/WASM core)", () => {
   it("loads from ArrayBuffer and reports version and combinatorics for protocol 1 and 2", async () => {
     const raw = fs.readFileSync(path.resolve("public/wasm/pazzle_core.wasm"));
-    const expectedVersion = fs.readFileSync(path.resolve("VERSION"), "utf8").trim();
+    // The compiled core must report the Cargo workspace version it was built from.
+    const cargo = fs.readFileSync(path.resolve("Cargo.toml"), "utf8");
+    const expectedVersion = /\[workspace\.package\][^[]*?version = "([^"]+)"/.exec(cargo)![1]!;
     const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
     const engine = await PazzleWasmEngine.fromBytes(ab);
     expect(engine.versionString()).toBe(expectedVersion);

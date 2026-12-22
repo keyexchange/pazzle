@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { APP_VERSION } from "../src/core/version.ts";
 import type { PazzleWasmEngine } from "../src/wasm/loader.ts";
 import {
   PazzleAuthService,
@@ -283,7 +284,7 @@ export function createRequestHandler(options: AppOptions) {
       if (pathname === "/api/health" && method === "GET") {
         sendJson(res, 200, {
           status: "ok",
-          version: "2.1.0",
+          version: APP_VERSION,
           wasmCoreVersion: options.wasm.versionString(),
           statesPerMove: options.wasm.statesPerMove(),
           palaceStatesPerMove: options.wasm.statesPerMove(2),

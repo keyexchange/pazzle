@@ -1,14 +1,14 @@
 "use strict";
 
 /*
- * Pazzle 2.1.0 documentation page.
+ * Pazzle 2.2.0 documentation page.
  * Author: Prof Ash (ash@keyexchange.org)
  *
  * Every number used by the charts and reference tables lives in GEN below. It is
  * copied verbatim from the output of `make math-tables` (saved in docs/tools/),
  * which reads the compiled core
- * public/wasm/pazzle_core.wasm, core version 2.1.0,
- * SHA-256 b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18.
+ * public/wasm/pazzle_core.wasm, core version 2.2.0,
+ * SHA-256 b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80.
  * Nothing in GEN is typed by hand. Built with safe DOM calls only (no HTML strings).
  */
 (function initPazzleDocs() {
@@ -1168,12 +1168,88 @@
           "match within output rounding (< 1e-4)"
         ]
       ]
+    },
+    "random-journey": {
+      "head": [
+        "Target bits",
+        "Moves k",
+        "True bits, place kept",
+        "True bits, random place",
+        "Meets target",
+        "Meter estimate, mean",
+        "Meter estimate, lowest"
+      ],
+      "rows": [
+        [
+          "64",
+          "6",
+          "100.53",
+          "103.85",
+          "yes",
+          "90.22",
+          "77.25"
+        ],
+        [
+          "80",
+          "6",
+          "100.53",
+          "103.85",
+          "yes",
+          "90.26",
+          "73.75"
+        ],
+        [
+          "100",
+          "6",
+          "100.53",
+          "103.85",
+          "yes",
+          "90.15",
+          "77.54"
+        ],
+        [
+          "128",
+          "8",
+          "134.04",
+          "137.36",
+          "yes",
+          "119.36",
+          "101.99"
+        ],
+        [
+          "160",
+          "10",
+          "167.55",
+          "170.87",
+          "yes",
+          "147.98",
+          "129.27"
+        ],
+        [
+          "192",
+          "12",
+          "201.06",
+          "204.38",
+          "yes",
+          "177.00",
+          "153.74"
+        ],
+        [
+          "256",
+          "16",
+          "268.08",
+          "271.40",
+          "yes",
+          "233.40",
+          "208.10"
+        ]
+      ]
     }
   };
   // GENERATOR-DATA:end
 
   // Release shown in the header badge. Keep in step with VERSION (SemVer lockstep).
-  const APP_VERSION = "2.1.0";
+  const APP_VERSION = "2.2.0";
 
   // Headline figures: every [data-bind] element is filled from GEN at load time.
   // The HTML holds an em dash until then.

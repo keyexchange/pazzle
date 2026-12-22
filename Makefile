@@ -1,6 +1,6 @@
 .PHONY: math-tables math-tables-write rust-image build-wasm test-rust check-rust build test coverage serve clean
 
-RUST_IMAGE := localhost/pazzle-rust-wasm:2.1.0
+RUST_IMAGE := localhost/pazzle-rust-wasm:2.2.0
 CARGO_VOL := pazzle-cargo
 
 rust-image:

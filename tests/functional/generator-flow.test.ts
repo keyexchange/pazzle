@@ -97,7 +97,7 @@ describe("Functional HTTP password generator & TOTP flow", () => {
 
     const health = await anon.health();
     expect(health.generator).toBe(true);
-    expect(health.version).toBe("2.1.0");
+    expect(health.version).toBe("2.2.0");
 
     // Unauthenticated calls rejected
     await expect(anon.generatorStatus()).rejects.toMatchObject({ status: 401 });

@@ -1,5 +1,18 @@
 import "./ui/styles.css";
+import {
+  DEFAULT_TARGET_BITS,
+  type PlaceMode,
+  type RandomJourney,
+  type Uint32Source,
+  bitsPerMove,
+  cryptoUint32Source,
+  journeyStrength,
+  meterEstimateBits,
+  rollRandomJourney,
+  studyCardText,
+} from "./core/randomJourney.ts";
 import { checkPalacePractice, type PracticeResult } from "./core/rehearsal.ts";
+import { APP_VERSION } from "./core/version.ts";
 import {
   type OutputProfileId,
   type SiteInputMode,
@@ -64,8 +77,9 @@ import {
   setTraySelection,
   tintChips,
 } from "./ui/palaceUi.ts";
+import { type RandomGeneratorState, renderRandomJourneyCard } from "./ui/randomJourneyUi.ts";
 import { type HashOptions, mountShowcase, parseHash } from "./ui/showcase.ts";
-import type { ProtocolVersion, WasmEntropyEvaluation } from "./wasm/loader.ts";
+import type { PalaceMove, ProtocolVersion, WasmEntropyEvaluation } from "./wasm/loader.ts";
 import { PazzleWasmEngine, hexToBytes } from "./wasm/loader.ts";
 
 export interface BootstrapOptions {
@@ -77,6 +91,8 @@ export interface BootstrapOptions {
   hash?: HashOptions;
   /** Paints tray portraits. Defaults to a real WebGL painter unless a test renderer is injected. */
   thumbFactory?: ThumbRendererFactory | null;
+  /** Random source for random journeys. Defaults to the browser CSPRNG (`crypto.getRandomValues`). */
+  randomSource?: Uint32Source;
 }
 
 const FALLBACK_POLICY: LockoutPolicyInfo = {
@@ -124,7 +140,20 @@ export class PazzleApp {
   private practice: PracticeResult | null = null;
   private passedPayload: PalaceSequencePayload | null = null;
   private walking = false;
+  private walkMoves: readonly PalaceMove[] = [];
   private drag: DragState | null = null;
+
+  // Random journey (v2.2.0)
+  private readonly randomSource: Uint32Source;
+  private randomTarget = DEFAULT_TARGET_BITS;
+  private randomPlaceMode: PlaceMode = "random";
+  private randomJourney: RandomJourney | null = null;
+  /** Whether the random journey is currently in the Generate recorder and in the study recorder. */
+  private randomInGen = false;
+  private randomInStudy = false;
+  /** Shows placed things on the Generate tab while the random journey walk is on screen. */
+  private randomPreview = false;
+  private randomNotice: { kind: "info" | "ok" | "warn" | "error"; text: string } | null = null;
 
   // Shape worlds (protocol 1), kept for existing keys
   private readonly legacy: SequenceRecorder;
@@ -191,6 +220,7 @@ export class PazzleApp {
     this.hash = options.hash ?? parseHash("");
     this.thumbFactory = options.thumbFactory !== undefined ? options.thumbFactory : options.rendererFactory ? null : createThumbRenderer;
     this.reducedMotion = options.reducedMotion ?? this.detectReducedMotion();
+    this.randomSource = options.randomSource ?? cryptoUint32Source();
     this.palaceId = this.hash.palace ?? 0;
     this.study = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, false);
     this.run = new PalaceRecorder(this.wasm, this.palaceId, this.useCadence, true);
@@ -254,6 +284,8 @@ export class PazzleApp {
     globalThis.removeEventListener("pointermove", this.onWindowPointerMove);
     globalThis.removeEventListener("pointerup", this.onWindowPointerUp);
     this.clearGeneratorSecret();
+    this.flushClipboardOnTeardown();
+    this.randomJourney = null;
     this.disposeEngines();
   }
 
@@ -274,6 +306,10 @@ export class PazzleApp {
     this.runEval = null;
     this.gen.reset();
     this.genEval = null;
+    this.randomPreview = false;
+    // The study journey survives a tab change; the Generate recorder was just reset.
+    this.randomInGen = false;
+    this.randomNotice = null;
     if (tab === "signin") {
       this.step = "study";
     }
@@ -301,6 +337,9 @@ export class PazzleApp {
     this.step = "study";
     this.selectedThing = 0;
     this.walking = false;
+    this.randomPreview = false;
+    this.randomInGen = false;
+    this.randomInStudy = false;
     this.palaceEngine?.loadPalace(id);
     this.hoverText = describeStation(id, null);
     this.render();
@@ -399,11 +438,13 @@ export class PazzleApp {
 
   undo(): void {
     const rec = this.activeRecorder();
+    this.randomPreview = false;
     rec.undoLast();
     const ev = rec.evaluateCurrent(this.tenantId || "acme-corp", this.username || "preview-user");
     if (rec === this.study) {
       this.studyEval = ev;
       this.passedPayload = null;
+      this.randomInStudy = false;
     } else if (rec === this.gen) {
       this.genEval = ev;
     } else {
@@ -415,11 +456,13 @@ export class PazzleApp {
 
   startOver(): void {
     const rec = this.activeRecorder();
+    this.randomPreview = false;
     rec.reset();
     if (rec === this.study) {
       this.studyEval = null;
       this.passedPayload = null;
       this.practice = null;
+      this.randomInStudy = false;
     } else if (rec === this.gen) {
       this.genEval = null;
     } else {
@@ -437,6 +480,7 @@ export class PazzleApp {
     if (!eng || !this.isStudyVisible() || moves.length === 0) {
       return false;
     }
+    this.walkMoves = moves;
     this.walking = eng.startWalk(moves.map((m) => m.locus));
     this.updateHud();
     return this.walking;
@@ -445,11 +489,22 @@ export class PazzleApp {
   stopWalk(): void {
     this.walking = false;
     this.palaceEngine?.stopWalk();
+    this.endRandomPreview();
   }
 
   overview(): void {
     this.walking = false;
     this.palaceEngine?.resetView();
+    this.endRandomPreview();
+  }
+
+  /** Hide placed things again on the blind Generate scene once the random journey walk is over. */
+  private endRandomPreview(): void {
+    if (!this.randomPreview) {
+      return;
+    }
+    this.randomPreview = false;
+    this.syncPlacements();
   }
 
   setUseCadence(on: boolean): void {
@@ -463,6 +518,7 @@ export class PazzleApp {
     this.runEval = null;
     this.passedPayload = null;
     this.practice = null;
+    this.randomInStudy = false;
     this.syncPlacements();
     this.renderSidePanel();
   }
@@ -496,7 +552,195 @@ export class PazzleApp {
     }
     const moves = this.activeRecorder().snapshot().moves;
     eng.setPlacements(moves.map((m) => ({ station: m.locus, thing: m.item, action: m.action, tint: m.tint })));
-    eng.setThingsHidden(!this.isStudyVisible());
+    eng.setThingsHidden(!(this.isStudyVisible() || this.randomPreview));
+  }
+
+  // ------------------------------------------------------------ random journey (v2.2.0)
+
+  /** Where the generator stands for the Random journey card. */
+  private randomGeneratorState(): RandomGeneratorState {
+    const status = this.account ? this.genStatus?.status : undefined;
+    return status === "pending" || status === "active" ? status : "unavailable";
+  }
+
+  setRandomTarget(bits: number): void {
+    this.randomTarget = bits;
+    this.renderSidePanel();
+  }
+
+  setRandomPlaceMode(mode: PlaceMode): void {
+    this.randomPlaceMode = mode;
+    this.renderSidePanel();
+  }
+
+  /** Clear a random journey that is still sitting in a recorder. */
+  private unloadRandomJourney(): void {
+    if (this.randomInGen) {
+      this.gen.reset();
+      this.genEval = null;
+    }
+    if (this.randomInStudy) {
+      this.study.reset();
+      this.studyEval = null;
+      this.passedPayload = null;
+      this.practice = null;
+    }
+    this.randomInGen = false;
+    this.randomInStudy = false;
+    this.randomPreview = false;
+  }
+
+  /** Draw a new random journey with the CSPRNG. Any previous random journey is thrown away. */
+  rollRandom(): RandomJourney {
+    this.stopWalk();
+    this.unloadRandomJourney();
+    const journey = rollRandomJourney({
+      targetBits: this.randomTarget,
+      perMoveBits: bitsPerMove(this.wasm),
+      placeMode: this.randomPlaceMode,
+      currentPalaceId: this.palaceId,
+      next: this.randomSource,
+    });
+    this.randomJourney = journey;
+    this.randomNotice = null;
+    if (this.activeTab === "enroll") {
+      if (this.useCadence) {
+        this.setUseCadence(false);
+      }
+      this.loadRandomJourney(this.study);
+    }
+    this.syncPlacements();
+    this.renderSidePanel();
+    return journey;
+  }
+
+  discardRandom(): void {
+    this.stopWalk();
+    this.unloadRandomJourney();
+    this.randomJourney = null;
+    this.randomNotice = { kind: "info", text: "Random journey discarded." };
+    this.syncPlacements();
+    this.renderSidePanel();
+  }
+
+  /** Put the random journey into a recorder, switching palace first when needed. */
+  private loadRandomJourney(rec: PalaceRecorder): void {
+    const journey = this.randomJourney!;
+    if (journey.palaceId !== this.palaceId) {
+      this.selectPalace(journey.palaceId);
+    }
+    rec.reset();
+    let evaluation: WasmEntropyEvaluation | null = null;
+    for (const m of journey.moves) {
+      evaluation = rec.recordMove({
+        locus: m.locus,
+        item: m.item,
+        action: m.action,
+        view: m.view,
+        tint: m.tint,
+        tenantId: this.tenantId || "acme-corp",
+        username: this.username || "preview-user",
+      }).evaluation;
+    }
+    if (rec === this.gen) {
+      this.genEval = evaluation;
+      this.randomInGen = true;
+    } else {
+      this.studyEval = evaluation;
+      this.passedPayload = null;
+      this.practice = null;
+      this.randomInStudy = true;
+    }
+  }
+
+  /** Load the random journey into the scene and walk it, showing each thing as it goes. */
+  showRandomWalk(): boolean {
+    const journey = this.randomJourney;
+    if (!journey) {
+      return false;
+    }
+    this.stopWalk();
+    const onGenerate = this.activeTab === "generate";
+    this.loadRandomJourney(onGenerate ? this.gen : this.study);
+    this.randomPreview = onGenerate;
+    this.syncPlacements();
+    this.walkMoves = journey.moves;
+    this.walking = this.palaceEngine!.startWalk(journey.moves.map((m) => m.locus));
+    this.renderSidePanel();
+    return this.walking;
+  }
+
+  /**
+   * Load the random journey into the Generate scene and run the normal generator pipeline
+   * (canonical bytes, OPRF, Argon2id, BLAKE3). Pending generators take it as the setup journey.
+   */
+  async useRandomJourneyAndGenerate(): Promise<void> {
+    if (!this.randomJourney || this.randomGeneratorState() === "unavailable") {
+      this.randomNotice = {
+        kind: "warn",
+        text: "Sign in and set up the generator in Vault first. The journey stays here so you can keep studying or save it.",
+      };
+      this.renderSidePanel();
+      return;
+    }
+    this.stopWalk();
+    // A cached root from an earlier journey would skip the pipeline, so drop it first. The
+    // clipboard timer keeps running so a copied study card is still cleared after 30 s.
+    this.clearCachedRoot();
+    this.loadRandomJourney(this.gen);
+    this.randomPreview = false;
+    this.randomNotice = null;
+    this.syncPlacements();
+    await this.submitGenerate();
+  }
+
+  copyRandomStudyCard(): Promise<void> {
+    const journey = this.randomJourney!;
+    const text = studyCardText(journey, journeyStrength(this.wasm, journey), APP_VERSION);
+    return this.copySecretWithAutoClear(text, "Study card").then(() => {
+      this.randomNotice = { kind: "info", text: this.genClipboardNotice! };
+      this.renderSidePanel();
+    });
+  }
+
+  saveRandomStudyCard(): void {
+    const journey = this.randomJourney!;
+    downloadTextFile("pazzle-random-journey.txt", studyCardText(journey, journeyStrength(this.wasm, journey), APP_VERSION));
+    this.randomNotice = {
+      kind: "warn",
+      text: "Saved pazzle-random-journey.txt. It is as sensitive as your password: keep it safe and delete it once you know the journey.",
+    };
+    this.renderSidePanel();
+  }
+
+  private buildRandomCard(variant: "generate" | "study"): HTMLElement {
+    const journey = this.randomJourney;
+    return renderRandomJourneyCard(
+      {
+        variant,
+        targetBits: this.randomTarget,
+        placeMode: this.randomPlaceMode,
+        perMoveBits: bitsPerMove(this.wasm),
+        currentPalaceTitle: getPalaceById(this.palaceId).title,
+        journey,
+        strength: journey ? journeyStrength(this.wasm, journey) : null,
+        estimatorBits: journey ? meterEstimateBits(this.wasm, journey, this.tenantId || "acme-corp", this.username || "preview-user") : null,
+        generatorState: this.randomGeneratorState(),
+        loaded: this.randomInStudy,
+        busy: this.genBusy,
+        notice: this.randomNotice,
+      },
+      {
+        onTargetChange: (bits) => this.setRandomTarget(bits),
+        onPlaceModeChange: (mode) => this.setRandomPlaceMode(mode),
+        onRoll: () => void this.rollRandom(),
+        onShowWalk: () => void this.showRandomWalk(),
+        onUseAndGenerate: () => void this.useRandomJourneyAndGenerate(),
+        onCopy: () => void this.copyRandomStudyCard(),
+        onSave: () => this.saveRandomStudyCard(),
+        onDiscard: () => this.discardRandom(),
+      },
+    );
   }
 
   // ------------------------------------------------------------ drag from tray
@@ -647,20 +891,40 @@ export class PazzleApp {
     }
   }
 
-  clearGeneratorSecret(): void {
+  /** Drop the cached session root and the derived output; leaves clipboard auto-clear running. */
+  private clearCachedRoot(): void {
     this.genRootHex = null;
     this.genRootConfirmed = false;
     this.genOutput = null;
-    this.genClipboardNotice = null;
     if (this.genRootTimer !== null) {
       clearTimeout(this.genRootTimer);
       this.genRootTimer = null;
     }
-    if (this.clipboardTimer !== null) {
-      clearTimeout(this.clipboardTimer);
-      this.clipboardTimer = null;
+  }
+
+  /**
+   * Drop the cached root and derived output. A pending 30 s clipboard clear keeps running, so a
+   * copied password or study card is still wiped after edits, Clear secret, sign-out or delete.
+   */
+  clearGeneratorSecret(): void {
+    this.clearCachedRoot();
+    this.genClipboardNotice = null;
+  }
+
+  /** On teardown, cancel the timer and wipe the clipboard now if it still holds what we copied. */
+  private flushClipboardOnTeardown(): void {
+    if (this.clipboardTimer === null) {
+      return;
     }
+    clearTimeout(this.clipboardTimer);
+    this.clipboardTimer = null;
+    const clip = navigator.clipboard;
+    const copied = this.lastCopiedValue;
     this.lastCopiedValue = null;
+    void Promise.resolve()
+      .then(() => clip.readText())
+      .then((current) => (current === copied ? clip.writeText("") : undefined))
+      .catch(() => undefined);
   }
 
   private scheduleRootExpiry(): void {
@@ -873,6 +1137,8 @@ export class PazzleApp {
       this.genTotpCode = "";
       this.gen.reset();
       this.genEval = null;
+      this.randomPreview = false;
+      this.randomInGen = false;
       this.syncPlacements();
 
       if (activated) {
@@ -1177,6 +1443,9 @@ export class PazzleApp {
     card.appendChild(row);
     this.statusBlock(card);
     container.appendChild(card);
+    if (enrolling && this.step === "study") {
+      container.appendChild(this.buildRandomCard("study"));
+    }
 
     const meter = el("section", { class: "card" });
     meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
@@ -1316,6 +1585,7 @@ export class PazzleApp {
       },
     );
     container.append(lockoutSlot, panel);
+    container.appendChild(this.buildRandomCard("generate"));
 
     const meter = el("section", { class: "card" });
     meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
@@ -1488,6 +1758,7 @@ export class PazzleApp {
             this.genSetup = null;
             this.genSeedMarker = null;
             this.clearGeneratorSecret();
+            this.randomJourney = null;
             this.activeTab = "signin";
             this.statusMessage = { kind: "info", text: "Signed out. All sessions ended." };
             this.render();
@@ -1675,8 +1946,9 @@ export class PazzleApp {
           if (step === null) {
             this.walking = false;
             this.hoverText = describeStation(this.palaceId, null);
+            this.endRandomPreview();
           } else {
-            const moves = this.study.snapshot().moves;
+            const moves = this.walkMoves;
             const m = moves[step]!;
             this.hoverText = `Move ${step + 1} of ${moves.length}: ${palace.things[m.item]!.name} at ${describeStation(this.palaceId, station)}`;
           }

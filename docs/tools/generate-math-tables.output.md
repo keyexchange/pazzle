@@ -1,7 +1,7 @@
 <!-- gen:provenance -->
 - Command: `make math-tables` (or `make math-tables-write` to refresh this document)
-- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.1.0`
-- WASM SHA-256: `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`
+- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.2.0`
+- WASM SHA-256: `b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80`
 - Monte Carlo seed: `20261220` (mulberry32), 10,000 trials per cohort, tenant `acme`, user `mc.user`
 
 <!-- gen:states -->
@@ -169,4 +169,15 @@
 | WASM combinatorial bits vs closed form log2(S) + k·log2(M) + (k-1)·log2(3), k = 6..16 | 0.00e+0 | exact match |
 | WASM offline crack time vs (H-1)·log10(2) - log10(R·year), every evaluated journey | 6.49e-5 | match within output rounding (< 1e-4) |
 | WASM online breach probability vs attempts(100 y) / 2^H, relative, every evaluated journey | 3.51e-5 | match within output rounding (< 1e-4) |
+
+<!-- gen:random-journey -->
+| Target bits | Moves k | True bits, place kept | True bits, random place | Meets target | Meter estimate, mean | Meter estimate, lowest |
+| ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 64 | 6 | 100.53 | 103.85 | yes | 90.22 | 77.25 |
+| 80 | 6 | 100.53 | 103.85 | yes | 90.26 | 73.75 |
+| 100 | 6 | 100.53 | 103.85 | yes | 90.15 | 77.54 |
+| 128 | 8 | 134.04 | 137.36 | yes | 119.36 | 101.99 |
+| 160 | 10 | 167.55 | 170.87 | yes | 147.98 | 129.27 |
+| 192 | 12 | 201.06 | 204.38 | yes | 177.00 | 153.74 |
+| 256 | 16 | 268.08 | 271.40 | yes | 233.40 | 208.10 |
 

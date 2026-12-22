@@ -1,4 +1,4 @@
-# Pazzle threat model (`v2.1.0`)
+# Pazzle threat model (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -63,3 +63,14 @@ See [ADR-0006](adr/ADR-0006-key-derivation.md) for the full design. Key controls
 | Phishing | Pasted passwords are not origin-bound | Users must verify the browser address bar before pasting |
 | Server operator seeing generator journey | Client blinds the canonical journey before calling `/api/generator/evaluate` | Choose a different journey for the generator than for sign-in (which transmits the sign-in journey to `/api/verify`) |
 | Cloudflare Workers CPU/memory limits | Sign-in verifiers on Cloudflare Pages use WebCrypto `PBKDF2-SHA256` (`100,000` iterations) with server pepper; generator Argon2id stays client-side | Lower offline cost per guess on a stolen sign-in verifier than Node.js Argon2id; use high-entropy journeys and enable TOTP on the generator |
+
+## Random journey threats (`v2.2.0`)
+
+| Threat | Mitigation | Status |
+|---|---|---|
+| Biased or predictable draws | Browser CSPRNG (`crypto.getRandomValues`) only, unbiased rejection sampling per field, no `Math.random`; chi-square and bounds tests on the sampler | `IMPLEMENTED` |
+| Someone reads the study card (screen, clipboard, saved file) | The card warns that it can rebuild the password; Copy clears the clipboard after 30 s if unchanged while the tab stays open (closing the tab earlier leaves it, and the user guide says so); Save is explicit and never automatic; nothing is stored in the browser or on the server | `IMPLEMENTED` |
+| The user forgets a random journey | Plain-word move list, one-line story per move and a guided walk; the user guide says to learn it or store the card safely. A forgotten generator journey cannot be recovered; the generator has to be reset in Vault | Accepted risk |
+| A derived value from the wrong journey is pasted into a site | The existing key check runs on every generate; a mismatch is shown as "Did not match a saved generator. Do not paste this into a site." | `IMPLEMENTED` |
+| Shoulder surfing during **Show me the walk** | Things are shown only while the walk runs and are hidden again when it ends or is stopped, and on undo, start over, generate, tab change or palace change | `IMPLEMENTED` |
+

@@ -4,6 +4,28 @@ All notable changes to Pazzle are documented here following [Keep a Changelog](h
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
+## [2.2.0] - 2026-12-22
+
+### Added
+
+- **Random journey.** A new card on the Generate tab builds a fully random journey for a chosen target strength (64, 80, 100, 128, 160, 192 or 256 bits; default 128) using the browser CSPRNG (`crypto.getRandomValues`) with unbiased rejection sampling for every field: palace 0..9 (when "Random place" is chosen), station 0..23, thing 0..23, action 0..5, view 0..7 and tint 0..3. Rhythm is off. The move count is `max(6, ceil(target / log2(110,592)))`, capped at 16.
+- **Honest strength display.** The card shows the true entropy of the draw (the core's combinatorial bits, which include `log2(10)` for a random palace; without it when the place is kept) next to the live strength meter's bias-adjusted estimate, with a one-line explanation of the difference.
+- **Study card.** Numbered moves in plain words, a one-line story per move, **Show me the walk** in the 3D scene, and explicit **Copy study card** (30 s clipboard auto-clear) and **Save .txt**, with a warning that the card is as sensitive as the password.
+- **Use this journey and generate.** Loads the journey into the Generate scene and runs the existing pipeline (canonical bytes, OPRF, Argon2id, BLAKE3). A pending generator takes it as the setup journey; an active generator derives as usual and the key check shows whether it matches. Signed-out users, or users without a generator, get a plain explanation and can still study and save the journey.
+- **Suggest a random journey** on the Enroll study step loads a random journey as the study journey (and turns rhythm off).
+- Math tables: a new random journey table in `docs/mathematical-proof.md` section 8, printed by `make math-tables` from the app's own generator.
+- Tests: rejection sampling bounds and chi-square bias checks, move-count math against the core, a check that `Math.random` is never used, UI tests for the card, and a functional test proving that a random journey and the same journey placed by hand give the same BLAKE3 output (and that one changed camera view does not).
+
+### Changed
+
+- Bumped SemVer to `2.2.0` in lockstep across `VERSION`, `package.json`, the Cargo workspace, the WASM version export (`pazzle_version_packed` = `0x00020200`, so `/api/health` reports `wasmCoreVersion: "2.2.0"`), the server, the Cloudflare worker, the Podman image tag and the docs. No Rust logic changed: the 24 Rust tests (RFC 9497, RFC 9106 and BLAKE3 vectors) pass, with only the two version-number assertions updated, and every math table is identical. The crate version is part of the compiled output, so the rebuilt `pazzle_core.wasm` has a new SHA-256, `b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80` (206,559 bytes; built in Podman from a clean target directory, twice, with the same result). A clean build of the 2.1.0 source still reproduces the old `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`.
+- Upgraded the `happy-dom` test dependency from `18.0.1` to `^21.0.4`; all tests pass with it.
+- `/api/health` and the server start-up line read the app version from `src/core/version.ts`.
+
+### Fixed
+
+- The 30 s clipboard clear for a copied password, hash or study card is no longer cancelled by editing the organization or username, Clear secret, signing out or deleting the account. If you close the tab before the 30 seconds are up, the clipboard is left as it is; clear it yourself.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added

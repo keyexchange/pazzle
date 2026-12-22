@@ -1,5 +1,5 @@
 /**
- * Pazzle 2.1.0 Cloudflare Pages Worker core (D1 + WebCrypto + pazzle_core.wasm).
+ * Pazzle 2.2.0 Cloudflare Pages Worker core (D1 + WebCrypto + pazzle_core.wasm).
  * Author: Prof Ash (ash@keyexchange.org)
  *
  * Sign-in account verifiers use WebCrypto PBKDF2-SHA256 (100,000 iterations, the
@@ -9,7 +9,7 @@
  * this Worker never calls Argon2id.
  */
 
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.2.0";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const CHALLENGE_TTL_MS = 60 * 1000;

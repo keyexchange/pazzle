@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Build Cloudflare Pages distribution (dist/) including docs/ and _worker.js/ directory.
 # Author: Prof Ash (ash@keyexchange.org)
-# Version: 2.1.0
+# Version: 2.2.0
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"

@@ -47,10 +47,10 @@ describe("WASM loader: memory-palace journeys (protocol 2)", () => {
     legacy = await PazzleWasmEngine.fromBytes(fs.readFileSync(path.resolve("tests/fixtures/pazzle_core_v1.0.0.wasm")));
   });
 
-  it("exports scene counts and reports version 2.1.0", () => {
+  it("exports scene counts and reports version 2.2.0", () => {
     expect(PALACE_COUNT).toBe(10);
     expect(LEGACY_SCENE_COUNT).toBe(6);
-    expect(wasm.versionString()).toBe("2.1.0");
+    expect(wasm.versionString()).toBe("2.2.0");
     expect(wasm.supportsPalaces()).toBe(true);
   });
 

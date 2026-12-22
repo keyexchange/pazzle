@@ -1,4 +1,4 @@
-# API and wire protocol reference (`v2.1.0`)
+# API and wire protocol reference (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -93,13 +93,13 @@ Cadence is written as 0 for move 0 and whenever rhythm is off, so timing jitter 
 
 ### `GET /api/health`
 
-Returns service health, the SemVer version, the loaded WASM core version, the states per move for each protocol, the supported protocols and the enrolled account count.
+Returns service health, the SemVer app version, the loaded WASM core version, the states per move for each protocol, the supported protocols and the enrolled account count.
 
 ```json
 {
   "status": "ok",
-  "version": "2.1.0",
-  "wasmCoreVersion": "2.1.0",
+  "version": "2.2.0",
+  "wasmCoreVersion": "2.2.0",
   "statesPerMove": 4608,
   "palaceStatesPerMove": 110592,
   "protocols": [1, 2],
@@ -176,7 +176,7 @@ Revokes all sessions, logs `ACCOUNT_DELETED` and removes the account row.
 
 | Export | Protocol | Purpose |
 |---|---|---|
-| `pazzle_version_packed` | both | `0x00020100` for 2.1.0 |
+| `pazzle_version_packed` | both | `0x00020200` for 2.2.0 (`0x00020100` in 2.1.0) |
 | `pazzle_states_per_move`, `pazzle_combinatorial_bits(k, cadence)` | 1 | 4,608 and the protocol 1 ceiling |
 | `pazzle_palace_states_per_move`, `pazzle_palace_combinatorial_bits(k, cadence)` | 2 | 110,592 and the protocol 2 ceiling |
 | `pazzle_eval_payload` | 1 | Validate, canonicalize, commit and score a protocol 1 payload |

@@ -513,7 +513,7 @@ describe("DOM helpers, UI components, and ApiClient", () => {
         return new Response(JSON.stringify({ csrfToken: "c".repeat(64) }), { status: 200 });
       }
       if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({ status: "ok", version: "2.1.0", wasmCoreVersion: "2.1.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
+        return new Response(JSON.stringify({ status: "ok", version: "2.2.0", wasmCoreVersion: "2.2.0", statesPerMove: 4608, accountsEnrolled: 0 }), { status: 200 });
       }
       if (url.endsWith("/api/analyze")) {
         return new Response(JSON.stringify({ error: "WEAK", message: "Too weak", details: { min: 60 } }), { status: 422 });

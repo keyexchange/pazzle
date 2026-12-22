@@ -1,4 +1,4 @@
-# Mathematical security proof and combinatorial validation (`v2.1.0`)
+# Mathematical security proof and combinatorial validation (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
@@ -15,8 +15,8 @@ Every number in the tables below was printed by the table generator (`make math-
 
 <!-- gen:provenance:start -->
 - Command: `make math-tables` (or `make math-tables-write` to refresh this document)
-- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.1.0`
-- WASM SHA-256: `b5800d13118c19208c0daf75d95a41fce4c766f2065abd18d01e2a8cf0385f18`
+- WASM file: `public/wasm/pazzle_core.wasm` (206,559 bytes), core version `2.2.0`
+- WASM SHA-256: `b1bd034c15052f56da29dc40213e0db1a4b91f0a78d951d8b3caa2a50daefe80`
 - Monte Carlo seed: `20261220` (mulberry32), 10,000 trials per cohort, tenant `acme`, user `mc.user`
 <!-- gen:provenance:end -->
 
@@ -431,3 +431,40 @@ For `n` independently distributed outputs of `b` bits, the birthday bound upper-
 | Letters and digits (`alnum20`) | `119.1` | `7.10 × 10^-19` | `7.10 × 10^-13` | `7.10 × 10^-7` | `7.10 × 10^-1` |
 
 Collisions between users or sites are negligible at 256 bits even across a quintillion outputs (`10^18`). Guessing a weak journey is the real threat; see [ADR-0006](adr/ADR-0006-key-derivation.md) and [the threat model](threat-model.md).
+
+## 8. Random journey entropy (`v2.2.0`)
+
+The **Random journey** card (Generate tab, and a smaller version on the Enroll study step) builds a journey for you instead of asking you to invent one. The browser draws every field from `crypto.getRandomValues` with rejection sampling (`src/core/randomJourney.ts`): for a field with `n` values it takes a 32-bit draw `u`, keeps it only when `u < floor(2^32 / n) · n` and returns `u mod n`, otherwise it draws again. Every value is therefore exactly equally likely. No other random source is used. The fields and their ranges match the canonical protocol 2 limits: palace 0..9, station 0..23, thing 0..23, action 0..5, view 0..7, tint 0..3. Rhythm is off, because the generator is untimed.
+
+**Move count.** For a target of `T` bits the card uses
+
+$$k = \min\left(16, \max\left(6, \left\lceil \frac{T}{\log_2 M} \right\rceil\right)\right), \qquad M = 24 \cdot 24 \cdot 6 \cdot 8 \cdot 4 = 110{,}592,$$
+
+so each move adds `log2(110,592) ≈ 16.75` bits (the value comes from `statesPerMove(2)` in the core). The palace bits are left out of this choice on purpose, so the target is met even when you keep your current place.
+
+**What the true strength is.** Because every field is drawn uniformly and independently, the true entropy of a random journey is the full combinatorial count, with no discount:
+
+- **Random place:** the palace is byte 1 of the canonical bytes (`[0x02][scene][flags][k]` followed by `k` six-byte moves; see `encode_palace_canonical` in `crates/pazzle-core/src/canonical.rs`), so picking it at random adds `log2(10) ≈ 3.32` bits. The true strength equals the core's own `combinatorialBits(k, false, 2)`, which already includes that palace term (section 1.4).
+- **Keep current place:** you chose the palace, so it adds nothing. The true strength is `k · log2(110,592)`.
+
+The organization ID and username are not in the canonical bytes (they only enter the commitment), so they add no entropy here.
+
+**Why the live strength meter shows less.** The meter's effective estimate (section 2) assumes a person picked the journey and discounts habits people have, such as reusing a station or never turning the camera. A fair random draw sometimes repeats a station by chance, and the meter discounts that too, even though a random draw has no habits for an attacker to exploit. The card shows both numbers and says which one is the true strength.
+
+The table below is printed by `make math-tables`. It uses the app's own generator with a seeded stream (seed in section 0, plus one) so the numbers are reproducible; the app itself always uses the browser CSPRNG. "Meter estimate" is the core's `effectiveMinBits` over 1,000 random-place draws per target.
+
+<!-- gen:random-journey:start -->
+| Target bits | Moves k | True bits, place kept | True bits, random place | Meets target | Meter estimate, mean | Meter estimate, lowest |
+| ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 64 | 6 | 100.53 | 103.85 | yes | 90.22 | 77.25 |
+| 80 | 6 | 100.53 | 103.85 | yes | 90.26 | 73.75 |
+| 100 | 6 | 100.53 | 103.85 | yes | 90.15 | 77.54 |
+| 128 | 8 | 134.04 | 137.36 | yes | 119.36 | 101.99 |
+| 160 | 10 | 167.55 | 170.87 | yes | 147.98 | 129.27 |
+| 192 | 12 | 201.06 | 204.38 | yes | 177.00 | 153.74 |
+| 256 | 16 | 268.08 | 271.40 | yes | 233.40 | 208.10 |
+<!-- gen:random-journey:end -->
+
+**Safety notes.** A random journey is far stronger than a journey you make up, but it only protects you if you can repeat it. Learn it with the numbered list and the one-line stories on the card, or keep the study card somewhere as safe as a password store. Anyone who sees the card can rebuild every password the journey produces. Rolling again throws the old journey away for good; there is no way to get it back.
+
+**Same hash either way.** "Use this journey and generate" loads the journey into the Generate scene and runs the normal pipeline: canonical bytes, RFC 9497 OPRF with the server, Argon2id, then BLAKE3. Replaying the same journey by hand later produces the same canonical bytes and therefore the same output. `tests/functional/random-journey-flow.test.ts` checks this end to end, and also checks that changing a single camera view gives a different hash and a failed key check.

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Deploy Pazzle to Cloudflare Pages via containerized Wrangler.
 # Author: Prof Ash (ash@keyexchange.org)
-# Version: 2.1.0
+# Version: 2.2.0
 
 PROJECT_NAME="pazzle"
 WRANGLER_VERSION="4.86.0"

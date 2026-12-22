@@ -1116,3 +1116,30 @@ pre,
   font-size: 0.84rem;
   user-select: all;
 }
+
+/* Random journey card (v2.2.0) */
+.random-journey {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.random-journey-summary {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.random-journey-list {
+  max-height: 320px;
+}
+
+.random-journey-list .move-item {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.random-journey-story {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}

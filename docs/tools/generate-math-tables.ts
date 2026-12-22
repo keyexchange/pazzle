@@ -1,6 +1,6 @@
 // Prints every number table in docs/mathematical-proof.md from the built WASM core.
 //
-// Author: Prof Ash (ash@keyexchange.org) · Pazzle 2.1.0
+// Author: Prof Ash (ash@keyexchange.org) · Pazzle 2.2.0
 //
 // Usage: `make math-tables` prints all tables as Markdown; `make math-tables-write` also
 // refreshes the generated blocks inside docs/mathematical-proof.md (Node 24 or later runs
@@ -24,6 +24,14 @@ import {
   type WasmEntropyEvaluation,
   type WasmLockoutPolicy,
 } from "../../src/wasm/loader.ts";
+import {
+  STRENGTH_TARGETS,
+  bitsPerMove,
+  journeyStrength,
+  meterEstimateBits,
+  movesForTarget,
+  rollRandomJourney,
+} from "../../src/core/randomJourney.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -455,6 +463,37 @@ sections["checks"] = table(
 );
 
 // ---------------------------------------------------------------------------
+// Section: random journey strength targets (v2.2.0)
+// ---------------------------------------------------------------------------
+// Uses the app's own generator (src/core/randomJourney.ts) with a seeded stream so the table is
+// reproducible; the app itself draws from crypto.getRandomValues.
+const RJ_DRAWS = 1000;
+const rjRand = mulberry32(SEED + 1);
+const rjNext = (): number => Math.floor(rjRand() * 4_294_967_296);
+const rjPerMove = bitsPerMove(wasm);
+sections["random-journey"] = table(
+  ["Target bits", "Moves k", "True bits, place kept", "True bits, random place", "Meets target", "Meter estimate, mean", "Meter estimate, lowest"],
+  ["r", "r", "r", "r", "l", "r", "r"],
+  STRENGTH_TARGETS.map((target) => {
+    const k = movesForTarget(target, rjPerMove);
+    let sum = 0;
+    let low = Number.POSITIVE_INFINITY;
+    let kept = 0;
+    let random = 0;
+    for (let i = 0; i < RJ_DRAWS; i += 1) {
+      const j = rollRandomJourney({ targetBits: target, perMoveBits: rjPerMove, placeMode: "random", currentPalaceId: 0, next: rjNext });
+      const est = meterEstimateBits(wasm, j, TENANT, USER);
+      sum += est;
+      low = Math.min(low, est);
+      const s = journeyStrength(wasm, j);
+      random = s.trueBits;
+      kept = s.movesBits;
+    }
+    return [String(target), String(k), fx(kept, 2), fx(random, 2), kept >= target ? "yes" : "no (16-move cap)", fx(sum / RJ_DRAWS, 2), fx(low, 2)];
+  }),
+);
+
+// ---------------------------------------------------------------------------
 // Output
 // ---------------------------------------------------------------------------
 const ORDER = [
@@ -473,6 +512,7 @@ const ORDER = [
   "headline",
   "offline",
   "checks",
+  "random-journey",
 ];
 for (const name of ORDER) {
   process.stdout.write(`<!-- gen:${name} -->\n${sections[name]}\n\n`);

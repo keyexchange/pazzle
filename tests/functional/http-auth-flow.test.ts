@@ -92,7 +92,7 @@ describe("Functional HTTP end-to-end authentication and persistence flow", () =>
     // Health & policies
     const health = await fetch(`${baseUrl}/api/health`);
     expect(health.status).toBe(200);
-    expect((await health.json()).wasmCoreVersion).toBe("2.1.0");
+    expect((await health.json()).wasmCoreVersion).toBe("2.2.0");
 
     const pol = await fetch(`${baseUrl}/api/policies`);
     expect((await pol.json()).policies).toHaveLength(3);

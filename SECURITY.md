@@ -1,4 +1,4 @@
-# Security policy (`v2.1.0`)
+# Security policy (`v2.2.0`)
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
