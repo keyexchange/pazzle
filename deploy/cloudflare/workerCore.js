@@ -15,6 +15,8 @@ const SESSION_TTL_MS = 30 * 60 * 1000;
 const CHALLENGE_TTL_MS = 60 * 1000;
 const ATTEMPT_TTL_MS = 120 * 1000;
 const RATE_LIMIT_PER_MIN = 120;
+// A claim only loses to another claim, and those lock the account after a few, so this is rarely reached.
+const MAX_CLAIM_TRIES = 8;
 const PBKDF2_ITERATIONS = 100_000;
 const TOTP_PERIOD_SEC = 30;
 const OPRF_KEY_INFO = "pazzle.org 2026 oprf key v1";
@@ -586,6 +588,35 @@ export function createWorkerHandler(wasmExports, options = {}) {
         .run();
     }
 
+    /** Write lockout counters only if they still hold the values in `seen`. Returns false if another request got there first. */
+    async function swapLockout(table, seen, next) {
+      const key = table === "accounts" ? "id" : "account_id";
+      const row = await db
+        .prepare(`UPDATE ${table} SET failed_attempts = ?, locked_until_ms = ?, last_failure_ms = ?, updated_at_ms = ? WHERE ${key} = ? AND failed_attempts = ? AND locked_until_ms = ? AND last_failure_ms = ? RETURNING ${key}`)
+        .bind(next.failedAttempts, next.lockedUntilMs, next.lastFailureMs, nowMs, seen[key], Number(seen.failed_attempts), Number(seen.locked_until_ms), Number(seen.last_failure_ms))
+        .first();
+      return Boolean(row);
+    }
+
+    /**
+     * Count one failed attempt before a secret is checked; success clears or releases it afterwards.
+     * Checking first and counting later would let parallel requests all pass on the same old counter.
+     */
+    async function claimAttempt(table, firstRow, policy, lockedError) {
+      const key = table === "accounts" ? "id" : "account_id";
+      let row = firstRow;
+      for (let tries = 0; row && tries < MAX_CLAIM_TRIES; tries += 1) {
+        const lock = evalLockout(wasm, row, policy, nowMs);
+        if (lock.isLocked) throw lockedError(lock);
+        const claimed = applyFailure(wasm, lock.state, policy, nowMs);
+        if (await swapLockout(table, row, claimed.state)) {
+          return { before: lock.state, claimed, autoResetApplied: lock.autoResetApplied };
+        }
+        row = await db.prepare(`SELECT * FROM ${table} WHERE ${key} = ? LIMIT 1`).bind(firstRow[key]).first();
+      }
+      throw new HttpError(429, "TOO_MANY_ATTEMPTS", "Too many attempts at once. Wait briefly and retry.");
+    }
+
     async function getActiveSession() {
       const raw = cookies[sessName];
       if (!raw) return null;
@@ -761,8 +792,7 @@ export function createWorkerHandler(wasmExports, options = {}) {
         }
         const policy = LOCKOUT_PROFILES[acct.lockout_profile] || LOCKOUT_PROFILES.enterprise;
         const lock = evalLockout(wasm, acct, policy, nowMs);
-        if (lock.autoResetApplied) {
-          await db.prepare("UPDATE accounts SET failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE id = ?").bind(nowMs, acct.id).run();
+        if (lock.autoResetApplied && (await swapLockout("accounts", acct, lock.state))) {
           await appendAudit(acct.id, tenantId, username, "AUTO_RESET", { reason: "quiet_window_elapsed" });
         }
         return jsonResp(200, { challengeNonce: nonce, expiresAtMs: expMs, lockout: { isLocked: lock.isLocked, remainingMs: lock.remainingMs, failedAttempts: lock.state.failedAttempts, nextFailureDelayMs: lock.nextFailureDelayMs, autoResetAtMs: lock.autoResetAtMs, autoResetApplied: lock.autoResetApplied, policyLabel: policy.label } }, isHttps);
@@ -787,17 +817,10 @@ export function createWorkerHandler(wasmExports, options = {}) {
           throw new HttpError(401, "AUTH_FAILED", "Sequence verification failed.");
         }
         const policy = LOCKOUT_PROFILES[acct.lockout_profile] || LOCKOUT_PROFILES.enterprise;
-        const lock = evalLockout(wasm, acct, policy, nowMs);
-        if (lock.autoResetApplied) {
-          await db.prepare("UPDATE accounts SET failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE id = ?").bind(nowMs, acct.id).run();
-        }
-        if (lock.isLocked) {
-          throw new HttpError(429, "ACCOUNT_LOCKED", "Account is temporarily locked due to repeated failed attempts. Wait for the countdown to clear.", { remainingMs: lock.remainingMs, lockedUntilMs: lock.state.lockedUntilMs, failedAttempts: lock.state.failedAttempts, autoResetAtMs: lock.autoResetAtMs });
-        }
+        const { claimed: upd } = await claimAttempt("accounts", acct, policy, (lock) =>
+          new HttpError(429, "ACCOUNT_LOCKED", "Account is temporarily locked due to repeated failed attempts. Wait for the countdown to clear.", { remainingMs: lock.remainingMs, lockedUntilMs: lock.state.lockedUntilMs, failedAttempts: lock.state.failedAttempts, autoResetAtMs: lock.autoResetAtMs }));
         const candidate = await hashCommitment(ev.commitmentHex, acct.kdf_salt_hex, pepperBytes);
         if (!timingSafeEqualStr(candidate, acct.verifier_hash_hex)) {
-          const upd = applyFailure(wasm, lock.state, policy, nowMs);
-          await db.prepare("UPDATE accounts SET failed_attempts = failed_attempts + 1, locked_until_ms = MAX(locked_until_ms, ?), last_failure_ms = ?, updated_at_ms = ? WHERE id = ?").bind(upd.state.lockedUntilMs, nowMs, nowMs, acct.id).run();
           await appendAudit(acct.id, tenantId, username, upd.isLocked ? "LOCKOUT_TRIGGERED" : "AUTH_FAIL", { failedAttempts: upd.state.failedAttempts, lockoutMs: upd.remainingMs });
           throw new HttpError(upd.isLocked ? 429 : 401, upd.isLocked ? "ACCOUNT_LOCKED" : "AUTH_FAILED", upd.isLocked ? `Sequence did not match. Exponential backoff locked sign-in for ${Math.ceil(upd.remainingMs / 1000)}s.` : "Sequence did not match. Check the place, order, gesture, and view.", { failedAttempts: upd.state.failedAttempts, remainingMs: upd.remainingMs, lockedUntilMs: upd.state.lockedUntilMs, nextFailureDelayMs: upd.nextFailureDelayMs, autoResetAtMs: upd.autoResetAtMs });
         }
@@ -955,17 +978,22 @@ export function createWorkerHandler(wasmExports, options = {}) {
           return jsonResp(200, { attemptId: randomHex(16), evaluatedElementHex: wasm.oprfEvaluate(decoyOprf, blinded), userSeedHex: decoySeed, seedMarker: wasm.seedMarker(decoySeed), kdf: { memoryKiB: 65536, passes: 3, parallelism: 1 } }, isHttps);
         }
         const policy = LOCKOUT_PROFILES[acct.lockout_profile] || LOCKOUT_PROFILES.enterprise;
+        const lockedError = (lock) =>
+          new HttpError(429, "GENERATOR_LOCKED", "Password generator is temporarily locked after repeated failed attempts.", { remainingMs: lock.remainingMs, lockedUntilMs: lock.state.lockedUntilMs, failedAttempts: lock.state.failedAttempts, autoResetAtMs: lock.autoResetAtMs });
         const lock = evalLockout(wasm, cfg, policy, nowMs);
-        if (lock.autoResetApplied) {
-          await db.prepare("UPDATE generator_configs SET failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE account_id = ?").bind(nowMs, acct.id).run();
+        if (lock.isLocked) throw lockedError(lock);
+
+        const isSetup = cfg.status === "pending";
+        const needsTotp = Number(cfg.totp_enabled) === 1 && Boolean(cfg.totp_secret_enc);
+        const rawCode = typeof body.totpCode === "string" ? body.totpCode.trim() : "";
+        if (needsTotp && !rawCode) throw new HttpError(401, "TOTP_REQUIRED", "Enter the 6-digit code from your authenticator app (or a recovery code) before generating.");
+
+        // An active generator keeps this failure until /confirm proves the journey matched.
+        const claim = needsTotp || !isSetup ? await claimAttempt("generator_configs", cfg, policy, lockedError) : null;
+        if (claim?.autoResetApplied) {
           await appendAudit(acct.id, tenantId, username, "AUTO_RESET", { scope: "generator", reason: "quiet_window_elapsed" });
         }
-        if (lock.isLocked) {
-          throw new HttpError(429, "GENERATOR_LOCKED", "Password generator is temporarily locked after repeated failed attempts.", { remainingMs: lock.remainingMs, lockedUntilMs: lock.state.lockedUntilMs, failedAttempts: lock.state.failedAttempts, autoResetAtMs: lock.autoResetAtMs });
-        }
-        if (Number(cfg.totp_enabled) === 1 && cfg.totp_secret_enc) {
-          const rawCode = typeof body.totpCode === "string" ? body.totpCode.trim() : "";
-          if (!rawCode) throw new HttpError(401, "TOTP_REQUIRED", "Enter the 6-digit code from your authenticator app (or a recovery code) before generating.");
+        if (needsTotp) {
           const { secretHex } = await decryptJson(cfg.totp_secret_enc, encBytes);
           const tr = await verifyTotp(hexToBytes(secretHex), rawCode, nowMs, Number(cfg.totp_last_step));
           let mfaOk = false;
@@ -986,21 +1014,20 @@ export function createWorkerHandler(wasmExports, options = {}) {
             }
           }
           if (!mfaOk) {
-            const upd = applyFailure(wasm, lock.state, policy, nowMs);
-            await db.prepare("UPDATE generator_configs SET failed_attempts = failed_attempts + 1, locked_until_ms = MAX(locked_until_ms, ?), last_failure_ms = ?, updated_at_ms = ? WHERE account_id = ?").bind(upd.state.lockedUntilMs, nowMs, nowMs, acct.id).run();
+            const upd = claim.claimed;
             await appendAudit(acct.id, tenantId, username, upd.isLocked ? "GENERATOR_LOCKOUT" : "GENERATOR_FAIL", { reason: "totp_invalid", failedAttempts: upd.state.failedAttempts });
             throw new HttpError(upd.isLocked ? 429 : 401, upd.isLocked ? "GENERATOR_LOCKED" : "TOTP_INVALID", upd.isLocked ? `Authenticator code rejected. Generator locked for ${Math.ceil(upd.remainingMs / 1000)}s.` : "Authenticator code is invalid or was already used.", { failedAttempts: upd.state.failedAttempts, remainingMs: upd.remainingMs, lockedUntilMs: upd.state.lockedUntilMs, nextFailureDelayMs: upd.nextFailureDelayMs, autoResetAtMs: upd.autoResetAtMs });
+          }
+          if (isSetup) {
+            // Setup has no saved journey to guess, so a correct code gives the attempt back.
+            const { failedAttempts, lockedUntilMs, lastFailureMs } = claim.claimed.state;
+            await swapLockout("generator_configs", { account_id: acct.id, failed_attempts: failedAttempts, locked_until_ms: lockedUntilMs, last_failure_ms: lastFailureMs }, claim.before);
           }
         }
         const { oprfSeedHex } = await decryptJson(cfg.oprf_seed_enc, encBytes);
         const evaluatedElementHex = wasm.oprfEvaluate(oprfSeedHex, blinded);
         const attemptId = randomHex(16);
-        const isSetup = cfg.status === "pending";
         await db.prepare("INSERT INTO generator_attempts (attempt_id, account_id, tenant_id, username, is_setup, expires_at_ms, consumed, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, 0, ?)").bind(attemptId, acct.id, tenantId, username, isSetup ? 1 : 0, nowMs + ATTEMPT_TTL_MS, nowMs).run();
-        if (!isSetup) {
-          const pend = applyFailure(wasm, lock.state, policy, nowMs);
-          await db.prepare("UPDATE generator_configs SET failed_attempts = failed_attempts + 1, locked_until_ms = MAX(locked_until_ms, ?), last_failure_ms = ?, updated_at_ms = ? WHERE account_id = ?").bind(pend.state.lockedUntilMs, nowMs, nowMs, acct.id).run();
-        }
         return jsonResp(200, { attemptId, evaluatedElementHex, userSeedHex: cfg.user_seed_hex, seedMarker: wasm.seedMarker(cfg.user_seed_hex), kdf: { memoryKiB: Number(cfg.kdf_memory), passes: Number(cfg.kdf_passes), parallelism: Number(cfg.kdf_parallelism) } }, isHttps);
       }
 
