@@ -5,6 +5,8 @@ export default defineConfig({
     globals: false,
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Coverage instrumentation slows the full-app walkthroughs past the 5 s default.
+    testTimeout: 30_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts", "server/**/*.ts"],

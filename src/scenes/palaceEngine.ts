@@ -494,6 +494,7 @@ export class PalaceEngine {
     this.unbindEvents();
     this.clearWorld();
     this.renderer.dispose();
+    this.renderer.forceContextLoss?.();
   }
 
   // ---------------------------------------------------------------- world

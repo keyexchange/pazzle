@@ -64,3 +64,26 @@ PAZZLE_BASE_PATH=pazzle npm run server
 - Nothing outside the prefix is served; other paths return `404`.
 - The value must be a single lowercase segment of letters, digits, `-` or `_` (up to 63 characters, starting with a letter or digit). The server refuses to start with anything else.
 - Cookies are scoped to the prefix (`Path=/pazzle/`). With `PAZZLE_SECURE_COOKIES=1` they use the `__Secure-` prefix, because `__Host-` cookies must use `Path=/`. At the root they use `__Host-` with `Path=/`.
+
+## Embedding sign-in in another page
+
+`npm run build` writes `dist/embed/pazzle.js`: the palace and replay alone, for a page on the same origin. Serve Pazzle under a base path as above, then mount it in an element that has a height:
+
+```js
+import { mountPazzle } from "/pazzle/embed/pazzle.js";
+
+const remove = await mountPazzle(document.querySelector("#sign-in"), {
+  baseUrl: "/pazzle",
+  tenantId: "default-org",
+  username: "guest-one",
+  palaceId: 0,
+  mode: "signin", // or "enroll" to make a new journey
+  onSignedIn: ({ accountId, durationMs }) => {},
+});
+```
+
+- `mountPazzle` rejects if the palace id is unknown or Pazzle cannot be reached. Call `remove()` to take the palace away and free its WebGL context.
+- Mount one palace per element at a time.
+- Rhythm is off, and new accounts use the `enterprise` lockout profile.
+- `onSignedIn` runs in the browser, so treat it as a hint only. The proof of sign-in is the `HttpOnly` session cookie, which is scoped to the base path; check it with `GET /pazzle/api/session`.
+- If the page has a Content Security Policy, it needs `script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self'` and `img-src data:`.

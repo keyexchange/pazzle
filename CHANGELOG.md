@@ -4,6 +4,17 @@ All notable changes to Pazzle are documented here following [Keep a Changelog](h
 
 **Author:** Prof Ash (`ash@keyexchange.org`)
 
+## [Unreleased]
+
+### Added
+
+- **Embeddable sign-in.** `npm run build` also writes `dist/embed/pazzle.js`, a module whose `mountPazzle(host, options)` shows one palace inside another page on the same origin, to enroll or sign in. See [installation](docs/installation.md#embedding-sign-in-in-another-page).
+
+### Fixed
+
+- Sign-in and other requests no longer stay blocked with "Missing or invalid CSRF protection token" after the CSRF cookie expires or another tab replaces it. The client fetches a new token and retries once.
+- Closing a 3D scene now frees its WebGL context at once, so opening many scenes no longer makes the browser drop the oldest ones.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added

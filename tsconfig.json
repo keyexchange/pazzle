@@ -19,5 +19,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "server/**/*.ts", "tests/**/*.ts", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "server/**/*.ts", "tests/**/*.ts", "vite.config.ts", "vite.embed.config.ts", "vitest.config.ts"]
 }
