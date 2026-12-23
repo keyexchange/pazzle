@@ -107,6 +107,14 @@ const FALLBACK_POLICY: LockoutPolicyInfo = {
   minEffectiveBits: 60,
 };
 
+/** A Vault action the server refused until the sign-in journey is replayed. */
+interface ReauthRequest {
+  accountId: string;
+  /** Completes "Replay your sign-in journey to ...". */
+  purpose: string;
+  run: () => Promise<void>;
+}
+
 interface DragState {
   thing: number;
   pointerId: number;
@@ -175,6 +183,7 @@ export class PazzleApp {
 
   private policies: LockoutPolicyInfo[] = [];
   private account: PublicAccountInfo | null = null;
+  private reauth: ReauthRequest | null = null;
   private auditEvents: AuditEventInfo[] = [];
   private lockoutInfo: LockoutStateInfo | null = null;
   private runEval: WasmEntropyEvaluation | null = null;
@@ -299,6 +308,8 @@ export class PazzleApp {
 
   setTab(tab: AppTab): void {
     this.activeTab = tab;
+    // Leaving the tab abandons the request, so a later sign-in never triggers it by surprise.
+    this.reauth = null;
     this.statusMessage = null;
     this.lockoutInfo = null;
     this.legacyMode = false;
@@ -850,7 +861,15 @@ export class PazzleApp {
       this.statusMessage = { kind: "ok", text: `Signed in as ${verified.account.displayName} in ${(payload.durationMs / 1000).toFixed(1)} s.` };
       this.activeTab = "vault";
       this.legacyMode = false;
+      const request = this.reauth;
+      this.reauth = null;
+      if (request && request.accountId !== verified.account.id) {
+        this.statusMessage = { kind: "warn", text: "You signed in to a different account, so nothing was changed." };
+      }
       this.render();
+      if (request && request.accountId === verified.account.id) {
+        await request.run();
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.details) {
@@ -880,6 +899,36 @@ export class PazzleApp {
     this.legacyEval = null;
     this.legacyEngine?.clearTrail();
     this.syncPlacements();
+  }
+
+  /**
+   * When the server wants the journey replayed first, open Sign in and remember what to do after.
+   * Returns false for any other error, which the caller shows itself.
+   */
+  private askForJourney(err: unknown, purpose: string, run: () => Promise<void>): boolean {
+    if (!(err instanceof ApiError) || err.code !== "REAUTH_REQUIRED") {
+      return false;
+    }
+    const account = this.account!;
+    this.tenantId = account.tenantId;
+    this.setTab("signin");
+    this.reauth = { accountId: account.id, purpose, run };
+    this.renderSidePanel();
+    return true;
+  }
+
+  private reauthBlock(card: HTMLElement): void {
+    if (!this.reauth) {
+      return;
+    }
+    card.appendChild(
+      el(
+        "div",
+        { class: "banner", "data-kind": "warn", role: "status", "data-role": "reauth-banner" },
+        `Replay your sign-in journey to ${this.reauth.purpose}. This happens as soon as you sign in.`,
+      ),
+    );
+    card.appendChild(el("div", { class: "control-row" }, this.button("Cancel", () => this.setTab("vault"), { role: "reauth-cancel" })));
   }
 
   // ------------------------------------------------------------ generator (v2.1.0)
@@ -1017,7 +1066,7 @@ export class PazzleApp {
     this.render();
   }
 
-  async disableGenerator(message = "Password generator turned off."): Promise<void> {
+  async disableGenerator(message = "Password generator turned off.", purpose = "turn off the generator"): Promise<void> {
     this.genBusy = true;
     this.genConfirmDisable = false;
     this.genConfirmReset = false;
@@ -1029,6 +1078,10 @@ export class PazzleApp {
       await this.refreshGeneratorStatus();
       this.genVaultMessage = { kind: "info", text: message };
     } catch (err) {
+      this.genBusy = false;
+      if (this.askForJourney(err, purpose, () => this.disableGenerator(message, purpose))) {
+        return;
+      }
       this.genVaultMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Could not turn off generator." };
     }
     this.genBusy = false;
@@ -1408,6 +1461,7 @@ export class PazzleApp {
     }
     card.appendChild(el("h2", { class: "card-title" }, title));
     card.appendChild(el("p", { class: "card-subtitle" }, subtitle));
+    this.reauthBlock(card);
     card.appendChild(this.accountFields(enrolling && this.step !== "practice"));
 
     const row = el("div", { class: "control-row" });
@@ -1601,6 +1655,7 @@ export class PazzleApp {
     const card = el("section", { class: "card" });
     card.appendChild(el("h2", { class: "card-title" }, "Sign in with a v1 key"));
     card.appendChild(el("p", { class: "card-subtitle" }, "For keys made in a shape world before palaces. Choose your world and replay your moves within 10 seconds."));
+    this.reauthBlock(card);
     card.appendChild(this.accountFields(false));
     card.appendChild(this.timerBlock());
     card.appendChild(
@@ -1641,12 +1696,33 @@ export class PazzleApp {
     return container;
   }
 
+  private async deleteAccount(): Promise<void> {
+    try {
+      await this.api.deleteAccount();
+    } catch (err) {
+      if (!this.askForJourney(err, "delete your account and every password it can generate", () => this.deleteAccount())) {
+        this.statusMessage = { kind: "error", text: err instanceof ApiError ? err.message : "Could not delete the account." };
+        this.render();
+      }
+      return;
+    }
+    this.account = null;
+    this.auditEvents = [];
+    this.genStatus = null;
+    this.genSetup = null;
+    this.genSeedMarker = null;
+    this.clearGeneratorSecret();
+    this.statusMessage = { kind: "info", text: "Account deleted and all sessions signed out." };
+    this.activeTab = "enroll";
+    this.render();
+  }
+
   private showDeleteDialog(): void {
     const dialog = el(
       "dialog",
       { class: "modal-dialog", "aria-labelledby": "del-title" },
       el("h3", { id: "del-title", class: "card-title" }, "Delete your Pazzle account?"),
-      el("p", { class: "card-subtitle" }, "This signs you out everywhere and removes your stored verifier from the database."),
+      el("p", { class: "card-subtitle" }, "This signs you out everywhere and removes your stored verifier from the database. If you use the password generator, every password made with it is lost for good."),
     );
     const cancelBtn = el("button", { type: "button", class: "btn" }, "Cancel");
     const confirmBtn = el("button", { type: "button", class: "btn btn-danger" }, "Delete permanently");
@@ -1657,16 +1733,7 @@ export class PazzleApp {
     confirmBtn.addEventListener("click", async () => {
       dialog.close();
       dialog.remove();
-      await this.api.deleteAccount();
-      this.account = null;
-      this.auditEvents = [];
-      this.genStatus = null;
-      this.genSetup = null;
-      this.genSeedMarker = null;
-      this.clearGeneratorSecret();
-      this.statusMessage = { kind: "info", text: "Account deleted and all sessions signed out." };
-      this.activeTab = "enroll";
-      this.render();
+      await this.deleteAccount();
     });
     dialog.appendChild(el("div", { class: "modal-actions" }, cancelBtn, confirmBtn));
     this.root.appendChild(dialog);
@@ -1818,7 +1885,7 @@ export class PazzleApp {
                 this.genConfirmReset = true;
                 this.render();
               },
-              onConfirmReset: () => void this.disableGenerator("Previous generator cleared. Set up a new seed below."),
+              onConfirmReset: () => void this.disableGenerator("Previous generator cleared. Set up a new seed below.", "replace the generator, which changes every password made with it"),
               onCancelReset: () => {
                 this.genConfirmReset = false;
                 this.render();

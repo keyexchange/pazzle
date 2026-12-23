@@ -201,7 +201,9 @@ describe("Functional HTTP password generator & TOTP flow", () => {
     expect(exp.userSeedHex).toBe(setup1.userSeedHex);
     expect(JSON.stringify(exp)).not.toContain("oprfSeed");
 
-    // Re-setup WITH TOTP
+    // Re-setup WITH TOTP. An active generator has to be turned off first.
+    await expect(client.generatorSetup(true)).rejects.toMatchObject({ status: 409, code: "GENERATOR_ACTIVE" });
+    expect(await client.generatorDisable()).toEqual({ disabled: true });
     const setup2 = await client.generatorSetup(true);
     expect(setup2.totpEnabled).toBe(true);
     expect(setup2.otpauthUri).toContain("otpauth://totp/");

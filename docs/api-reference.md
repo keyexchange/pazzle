@@ -170,7 +170,7 @@ Revokes all active sessions for the user and clears the session cookie.
 
 ### `DELETE /api/account`
 
-Revokes all sessions, logs `ACCOUNT_DELETED` and removes the account row.
+Revokes all sessions, logs `ACCOUNT_DELETED` and removes the account row. Needs a session created by a journey in the last 2 minutes, otherwise `403 REAUTH_REQUIRED`.
 
 ## WASM exports
 
@@ -194,11 +194,11 @@ All `POST` endpoints require the double-submit CSRF cookie and `X-CSRF-Token` he
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/api/generator/status` | Session | Returns generator status (`none`, `pending`, `active`), `totpEnabled`, `userSeedHex`, `seedMarker`, `kdf`, `recoveryCodesRemaining`, and separate `lockout` state |
-| `POST` | `/api/generator/setup` | Session + CSRF | Body `{ "enableTotp": boolean }`. Creates `user_seed`, encrypted `oprf_seed`, and optionally a TOTP secret (`otpauthUri`, `totpSecretBase32`) plus 8 one-time recovery codes. State starts as `pending` |
+| `POST` | `/api/generator/setup` | Session + CSRF | Body `{ "enableTotp": boolean }`. Creates `user_seed`, encrypted `oprf_seed`, and optionally a TOTP secret (`otpauthUri`, `totpSecretBase32`) plus 8 one-time recovery codes. State starts as `pending`. Returns `409 GENERATOR_ACTIVE` if a generator is already active; turn it off first |
 | `POST` | `/api/generator/evaluate` | CSRF | Body `{ "tenantId", "username", "blindedElementHex", "totpCode?" }`. Enforces rate limit, lockout, and (when enabled) server-side TOTP or recovery code before returning `{ "attemptId", "evaluatedElementHex", "userSeedHex", "seedMarker", "kdf" }`. Returns deterministic decoys for unknown or unconfigured accounts |
 | `POST` | `/api/generator/confirm` | CSRF | Body `{ "tenantId", "username", "attemptId", "verifierHex" }`. Consumes `attemptId`. In setup mode (owning session required), activates the generator. In active mode, resets the lockout counter on match or retains the failure on mismatch |
 | `GET` | `/api/generator/export` | Session | Returns non-secret JSON settings bundle (`userSeedHex`, `seedMarker`, `kdf`, recovery note); omits journey, TOTP secret, and `oprf_seed` |
-| `POST` | `/api/generator/disable` | Session + CSRF | Deletes generator configuration, pending attempts, and recovery codes |
+| `POST` | `/api/generator/disable` | Session + CSRF | Deletes generator configuration, pending attempts, and recovery codes. Turning off an active generator needs a session created by a journey in the last 2 minutes, otherwise `403 REAUTH_REQUIRED`; call `/api/challenge` and `/api/verify` again, then retry |
 
 ### WASM generator exports (`v2.1.0`, `0x00020100`)
 

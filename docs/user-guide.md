@@ -81,6 +81,8 @@ The **Math & Lockout Lab** tab shows the live numbers from the WebAssembly core 
 5. On any future visit, open **Generate**, enter your organization, username, authenticator code (if turned on), website address (or switch to **Free label** for API tokens), rotation counter, and output format, then replay your journey and click **Generate**.
 6. Use **Copy** (clears clipboard after 30 seconds if unchanged), **See / Hide**, or **Save .txt** (explicit plain-text download; never automatic) on either the selected format or the **Full BLAKE3 hash (256-bit)** row. Always check the two key-check words and the target website address before pasting.
 
+Replacing the seed, turning off the generator or deleting your account loses every password made with it. If you signed in more than 2 minutes ago, Pazzle asks you to replay your sign-in journey first, then finishes the change for you.
+
 ## Random journey (`v2.2.0`)
 
 A journey you make up yourself tends to follow habits that make it easier to guess. The **Random journey** card picks everything for you.

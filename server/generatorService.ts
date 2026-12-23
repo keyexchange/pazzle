@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { PazzleWasmEngine, WasmSeedMarker } from "../src/wasm/loader.ts";
 import { OPRF_KEY_INFO_STR, hexToBytes } from "../src/wasm/loader.ts";
-import { ServiceError, normalizeTenant, normalizeUsername } from "./authService.ts";
+import { ServiceError, normalizeTenant, normalizeUsername, requireRecentJourney } from "./authService.ts";
 import {
   DEFAULT_ARGON2_PARAMS,
   type SecretConfig,
@@ -128,6 +128,10 @@ export class PazzleGeneratorService {
     const account = this.store.findAccountById(session.accountId);
     if (!account) {
       throw new ServiceError(404, "ACCOUNT_NOT_FOUND", "Account no longer exists.");
+    }
+    if (this.store.findGeneratorConfigByAccountId(account.id)?.status === "active") {
+      // Replacing the keys would silently lose every password made with them.
+      throw new ServiceError(409, "GENERATOR_ACTIVE", "Your generator is already active. Turn it off before setting up a new one.");
     }
     const nowMs = this.now();
     const userSeedHex = randomHex(32);
@@ -443,6 +447,9 @@ export class PazzleGeneratorService {
       if (params.activeSessionAccountId !== account.id) {
         throw new ServiceError(401, "UNAUTHENTICATED", "Sign in to confirm generator setup.");
       }
+      if (config.status !== "pending") {
+        throw new ServiceError(409, "GENERATOR_ACTIVE", "This generator was already confirmed with another journey.");
+      }
       this.store.activateGeneratorConfig(account.id, candidateHmac, nowMs);
       this.store.appendAuditEvent({
         accountId: account.id,
@@ -488,6 +495,9 @@ export class PazzleGeneratorService {
   }
 
   disable(session: SessionRecord): { disabled: true } {
+    if (this.store.findGeneratorConfigByAccountId(session.accountId)?.status === "active") {
+      requireRecentJourney(session, this.now());
+    }
     this.store.deleteGeneratorConfig(session.accountId);
     this.store.appendAuditEvent({
       accountId: session.accountId,
