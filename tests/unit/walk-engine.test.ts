@@ -21,10 +21,11 @@ import { PazzleWasmEngine } from "../../src/wasm/loader.ts";
 
 let wasm: PazzleWasmEngine;
 
-function createStubRendererFactory(): { factory: RendererFactory; renders: number; disposed: boolean } {
+function createStubRendererFactory(): { factory: RendererFactory; renders: number; disposed: boolean; contextsReleased: number } {
   const tracker = {
     renders: 0,
     disposed: false,
+    contextsReleased: 0,
     factory: () => ({
       setSize: () => {},
       setPixelRatio: () => {},
@@ -33,6 +34,9 @@ function createStubRendererFactory(): { factory: RendererFactory; renders: numbe
       },
       dispose: () => {
         tracker.disposed = true;
+      },
+      forceContextLoss: () => {
+        tracker.contextsReleased += 1;
       },
     }),
   };
@@ -443,6 +447,7 @@ describe("PalaceEngine across all 10 palaces", () => {
     lastRaf?.(performance.now() + 32);
     engine.renderFrame(0.016); // no-op after dispose
     expect(stub.disposed).toBe(true);
+    expect(stub.contextsReleased).toBe(1);
     expect(kit.isDisposed()).toBe(true);
   });
 

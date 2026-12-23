@@ -216,6 +216,7 @@ export class PazzleApiClient {
     path: string,
     body?: unknown,
     needsCsrf = false,
+    retryCsrf = true,
   ): Promise<T> {
     const headers: Record<string, string> = {};
     if (body !== undefined) {
@@ -233,6 +234,11 @@ export class PazzleApiClient {
     });
 
     const data = (await response.json()) as Record<string, unknown>;
+    if (needsCsrf && retryCsrf && response.status === 403 && data.error === "CSRF_INVALID") {
+      // The cookie expired or another tab replaced it. The server rejects before doing any work, so one retry is safe.
+      this.clearCsrf();
+      return this.request<T>(method, path, body, needsCsrf, false);
+    }
     if (!response.ok) {
       throw new ApiError(
         response.status,

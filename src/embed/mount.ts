@@ -1,7 +1,7 @@
 import { MIN_SEQUENCE_MOVES, PalaceRecorder } from "../core/sequenceRecorder.ts";
 import { checkPalacePractice } from "../core/rehearsal.ts";
 import { PalaceEngine } from "../scenes/palaceEngine.ts";
-import { getPalaceById } from "../scenes/palaces.ts";
+import { PALACES } from "../scenes/palaces.ts";
 import { createThumbRenderer, renderThingThumbnails } from "../scenes/thumbnails.ts";
 import { ApiError, PazzleApiClient } from "../services/apiClient.ts";
 import type { PalaceSequencePayload } from "../types.ts";
@@ -39,6 +39,11 @@ function reason(err: unknown): string {
 
 /** Pazzle's palace and replay alone, inside a host element of another page. Returns a function that removes it. */
 export async function mountPazzle(host: HTMLElement, options: EmbedOptions): Promise<() => void> {
+  const { tenantId, username, palaceId } = options;
+  const palace = PALACES.find((p) => p.id === palaceId);
+  if (!palace) {
+    throw new Error(`Unknown palace id: ${palaceId}.`);
+  }
   const wasmBytes = await fetch(`${options.baseUrl}/wasm/pazzle_core.wasm`).then((r) => {
     if (!r.ok) {
       throw new Error("Pazzle is not available.");
@@ -47,8 +52,6 @@ export async function mountPazzle(host: HTMLElement, options: EmbedOptions): Pro
   });
   const wasm = await PazzleWasmEngine.fromBytes(wasmBytes);
   const api = new PazzleApiClient({ baseUrl: options.baseUrl });
-  const { tenantId, username, palaceId } = options;
-  const palace = getPalaceById(palaceId);
 
   const study = new PalaceRecorder(wasm, palaceId, false, false);
   const run = new PalaceRecorder(wasm, palaceId, false, true);
@@ -161,7 +164,7 @@ export async function mountPazzle(host: HTMLElement, options: EmbedOptions): Pro
     }
     const res = recorder().recordMove({ locus: station, item: thing, action, view, tint, tenantId, username });
     if (!res.accepted) {
-      say(res.reason ?? "");
+      say(res.reason as string);
       return;
     }
     engine.pulse(station, tint);
@@ -232,6 +235,10 @@ export async function mountPazzle(host: HTMLElement, options: EmbedOptions): Pro
   begin(step);
 
   return () => {
+    // A second call must not clear a newer palace in the same host.
+    if (disposed) {
+      return;
+    }
     disposed = true;
     clearInterval(timer);
     clearTimeout(paint);

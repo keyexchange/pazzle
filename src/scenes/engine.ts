@@ -7,6 +7,8 @@ export interface RendererLike {
   setPixelRatio(ratio: number): void;
   render(scene: THREE.Scene, camera: THREE.Camera): void;
   dispose(): void;
+  /** Frees the WebGL context at once. Browsers allow only a few live contexts per page. */
+  forceContextLoss?(): void;
 }
 
 export type RendererFactory = (canvas: HTMLCanvasElement) => RendererLike;
@@ -528,6 +530,7 @@ export class Pazzle3DEngine {
     this.unbindEvents();
     this.clearTrail();
     this.renderer.dispose();
+    this.renderer.forceContextLoss?.();
   }
 
   private buildWorld(def: SceneDefinition): void {

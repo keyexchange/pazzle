@@ -101,6 +101,7 @@ To serve everything under one path segment (for example behind a reverse proxy),
 | Node.js verifier, SQLite, protocol per account | `server/` | `IMPLEMENTED` | `tests/functional/protocol-v2-flow.test.ts` enrolls and signs in with both protocols |
 | 3D shape worlds and memory palaces | `src/scenes/` | `IMPLEMENTED` | Vitest suites under `tests/unit/` |
 | Web app: study, blind practice, enroll, sign in, live entropy panel, Math & Lockout Lab | `src/` | `IMPLEMENTED` | Strict CSP, zero unsafe DOM sinks, light and dark themes |
+| Embeddable sign-in | `src/embed/` | `IMPLEMENTED` | `tests/unit/embed.test.ts`; see [installation](docs/installation.md#embedding-sign-in-in-another-page) |
 | Exponential backoff with quiet auto-reset | `crates/pazzle-core/src/lockout.rs`, `server/lockout.ts` | `IMPLEMENTED` | Unit, functional and regression tests |
 | Interactive documentation | `docs/site/` | `IMPLEMENTED` | Strict CSP, search, expand and collapse, SVG charts |
 
