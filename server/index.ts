@@ -3,7 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { APP_VERSION } from "../src/core/version.ts";
 import { PazzleWasmEngine } from "../src/wasm/loader.ts";
-import { createRequestHandler, normalizeBasePath } from "./app.ts";
+import { createRequestHandler, normalizeBasePath, parseProxyHops } from "./app.ts";
 import { PazzleAuthService } from "./authService.ts";
 import { DEFAULT_ARGON2_PARAMS, resolveKeyMaterial } from "./crypto.ts";
 import { PazzleStore } from "./db.ts";
@@ -44,6 +44,7 @@ async function start(): Promise<void> {
     docsDir: fs.existsSync(docsDir) ? docsDir : undefined,
     secureCookies: process.env.PAZZLE_SECURE_COOKIES === "1",
     basePath: normalizeBasePath(process.env.PAZZLE_BASE_PATH),
+    proxyHops: parseProxyHops(process.env.PAZZLE_PROXY_HOPS),
   });
 
   const host = "127.0.0.1";

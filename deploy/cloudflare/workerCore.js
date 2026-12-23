@@ -16,6 +16,9 @@ const CHALLENGE_TTL_MS = 60 * 1000;
 const REAUTH_WINDOW_MS = 2 * 60 * 1000;
 const ATTEMPT_TTL_MS = 120 * 1000;
 const RATE_LIMIT_PER_MIN = 120;
+// Tables whose rows are useless once expires_at_ms has passed, and how many to clear from each per request.
+const EXPIRING_TABLES = ["rate_limits", "challenges", "sessions", "generator_attempts"];
+const PURGE_BATCH = 1000;
 const DEVICE_TTL_MS = 180 * 86_400_000;
 const MAX_DEVICES = 20;
 // Tables that hold attempt counters, with the column that identifies a row.
@@ -568,7 +571,9 @@ export function createWorkerHandler(wasmExports, options = {}) {
         return jsonResp(429, { error: "RATE_LIMITED", message: "Too many API requests. Wait briefly and retry.", retryAfterSec: retryAfter }, isHttps, [], { "Retry-After": String(retryAfter) });
       }
       if (ctx && ctx.waitUntil && minuteBucket % 10 === 0) {
-        ctx.waitUntil(db.prepare("DELETE FROM rate_limits WHERE expires_at_ms < ?").bind(nowMs).run().catch(() => {}));
+        for (const table of EXPIRING_TABLES) {
+          ctx.waitUntil(db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at_ms < ? LIMIT ?)`).bind(nowMs, PURGE_BATCH).run().catch(() => {}));
+        }
       }
     } catch {
       // Fail open only if rate_limits table not yet initialized; callers still hit per-account lockout.
