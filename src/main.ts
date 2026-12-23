@@ -6,6 +6,7 @@ import {
   type Uint32Source,
   bitsPerMove,
   cryptoUint32Source,
+  isSameJourney,
   journeyStrength,
   meterEstimateBits,
   rollRandomJourney,
@@ -1046,6 +1047,53 @@ export class PazzleApp {
     this.render();
   }
 
+  /** The policy a generator journey is held to: the signed-in account's own, when there is one. */
+  private generatorPolicy(): LockoutPolicyInfo {
+    return this.account?.policy ?? this.policy();
+  }
+
+  /**
+   * Bits to hold a setup journey to. The meter assumes a person chose the moves. An unedited
+   * random journey was drawn uniformly, so its true strength counts instead.
+   */
+  private setupJourneyBits(payload: PalaceSequencePayload, meterBits: number): number {
+    const drawn = this.randomJourney;
+    if (!drawn || !isSameJourney(drawn, payload.sceneId, payload.moves)) {
+      return meterBits;
+    }
+    return Math.max(meterBits, journeyStrength(this.wasm, drawn).trueBits);
+  }
+
+  /**
+   * Why this journey may not activate the generator, or null when it may continue. The server
+   * only sees a blinded journey, so the strength minimum can only be enforced here. The status is
+   * read fresh because another tab may have reset the generator or signed in, and it is read for
+   * every journey so the request itself does not tell the server that a journey is weak.
+   */
+  private async setupRefusal(bits: number): Promise<string | null> {
+    let fresh: GeneratorStatusInfo;
+    try {
+      fresh = await this.api.generatorStatus();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        return null; // Signed out: the server never activates a generator without a session.
+      }
+      throw err;
+    }
+    this.genStatus = fresh;
+    if (fresh.status !== "pending") {
+      return null; // Already active: refusing now would lock people out of existing passwords.
+    }
+    if (!this.account) {
+      return "You signed in from another tab, and this generator is still waiting for its first journey. Reload this page to confirm setup.";
+    }
+    const min = this.generatorPolicy().minEffectiveBits;
+    if (bits >= min) {
+      return null;
+    }
+    return `This journey is too easy to guess: ${bits.toFixed(1)} bits, and your policy needs at least ${min}. Use more moves, different things and stations, and vary the actions, glows and views, or roll a random journey below.`;
+  }
+
   async submitGenerate(): Promise<void> {
     const setupPending = Boolean(this.account && this.genStatus?.status === "pending");
     const norm = normalizeSiteInput(this.genSiteInput, this.genSiteMode);
@@ -1078,7 +1126,13 @@ export class PazzleApp {
     this.renderSidePanel();
 
     const inputBytes = hexToBytes(evalRes.canonicalHex);
+    const setupBits = this.setupJourneyBits(payload, evalRes.effectiveMinBits);
     try {
+      const refusal = await this.setupRefusal(setupBits);
+      if (refusal) {
+        this.statusMessage = { kind: "warn", text: refusal };
+        return;
+      }
       const blindSeed = new Uint8Array(64);
       crypto.getRandomValues(blindSeed);
       const blinded = this.wasm.oprfBlind(inputBytes, blindSeed);
@@ -1184,9 +1238,9 @@ export class PazzleApp {
       }
     } finally {
       inputBytes.fill(0);
+      this.genBusy = false;
+      this.renderSidePanel();
     }
-    this.genBusy = false;
-    this.renderSidePanel();
   }
 
   // ------------------------------------------------------------ legacy v1
@@ -1589,7 +1643,7 @@ export class PazzleApp {
 
     const meter = el("section", { class: "card" });
     meter.appendChild(el("h3", { class: "card-title" }, "Live strength"));
-    meter.appendChild(renderPalaceEntropy(this.genEval, this.policy().minEffectiveBits, moves.length));
+    meter.appendChild(renderPalaceEntropy(this.genEval, this.generatorPolicy().minEffectiveBits, moves.length));
     meter.appendChild(renderPalaceMoveList(this.palaceId, moves, false, true));
     container.appendChild(meter);
     return container;
