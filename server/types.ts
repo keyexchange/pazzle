@@ -125,6 +125,11 @@ export interface PalaceSequenceSubmission {
 
 export type SequenceSubmission = LegacySequenceSubmission | PalaceSequenceSubmission;
 
+/** True only for the policies below, not for names every object inherits, such as "constructor". */
+export function isLockoutProfileId(raw: unknown): raw is LockoutProfileId {
+  return typeof raw === "string" && Object.hasOwn(LOCKOUT_PROFILES, raw);
+}
+
 export const LOCKOUT_PROFILES: Record<LockoutProfileId, LockoutProfile> = {
   enterprise: {
     id: "enterprise",

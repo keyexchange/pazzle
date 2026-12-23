@@ -11,6 +11,7 @@ import type {
   LockoutProfileId,
   SessionRecord,
 } from "./types.ts";
+import { isLockoutProfileId } from "./types.ts";
 
 interface AccountRow {
   id: string;
@@ -137,7 +138,8 @@ function mapAccount(row: AccountRow): AccountRecord {
     kdfSaltHex: row.kdf_salt_hex,
     verifierHashHex: row.verifier_hash_hex,
     metadataEnc: row.metadata_enc,
-    lockoutProfile: row.lockout_profile,
+    // Older versions could store an unknown policy, which made every request for the account fail.
+    lockoutProfile: isLockoutProfileId(row.lockout_profile) ? row.lockout_profile : "enterprise",
     failedAttempts: row.failed_attempts,
     lockedUntilMs: row.locked_until_ms,
     lastFailureMs: row.last_failure_ms,
