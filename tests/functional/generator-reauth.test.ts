@@ -132,7 +132,8 @@ async function nodeBackend(): Promise<Backend> {
 
 async function workerBackend(): Promise<Backend> {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(fs.readFileSync(path.resolve("deploy/cloudflare/migrations/0001_pazzle_schema.sql"), "utf8"));
+  const migrations = path.resolve("deploy/cloudflare/migrations");
+  for (const file of fs.readdirSync(migrations).sort()) sqlite.exec(fs.readFileSync(path.join(migrations, file), "utf8"));
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
   const prepare = (sql: string) => {
     let bound: never[] = [];
