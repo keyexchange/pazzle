@@ -148,7 +148,8 @@ Issues a single-use 256-bit `challengeNonce` (60-second TTL) and returns the cur
 
 Consumes the `challengeNonce`, checks lockout state, canonicalizes the submitted sequence in `pazzle_core.wasm`, and verifies the Argon2id hash in constant time.
 
-- **Success (`200 OK`):** resets lockout counters to `0`, records `AUTH_SUCCESS`, sets the session cookie.
+- **Success (`200 OK`):** resets the lockout counter that applied to this browser to `0`, records `AUTH_SUCCESS`, sets the session cookie and a `pazzle_device_*` trust cookie.
+- **Trusted browsers:** a request with a valid trust cookie uses that browser's own lockout counter here and in `/api/challenge`. Requests without one share the account's counter. `/api/generator/evaluate` and `/api/generator/confirm` work the same way with a separate trust cookie, set when `/confirm` succeeds.
 - **Mismatch (`401 AUTH_FAILED` or `429 ACCOUNT_LOCKED`):** increments `failedAttempts`, computes the backoff delay in WASM, persists `lockedUntilMs`, and returns `{ error, message, details: { failedAttempts, remainingMs, lockedUntilMs, nextFailureDelayMs, autoResetAtMs } }`. A missing account runs a dummy Argon2id pass so timing does not reveal whether it exists.
 - **Other errors:** `400 INVALID_CHALLENGE` (malformed nonce), `401 CHALLENGE_EXPIRED` (expired or already used).
 

@@ -16,7 +16,8 @@ const CSRF = "c".repeat(64);
 
 const module = new WebAssembly.Module(fs.readFileSync(path.resolve("public/wasm/pazzle_core.wasm")));
 const wasm = PazzleWasmEngine.fromModule(module);
-const schema = fs.readFileSync(path.resolve("deploy/cloudflare/migrations/0001_pazzle_schema.sql"), "utf8");
+const migrations = path.resolve("deploy/cloudflare/migrations");
+const schema = fs.readdirSync(migrations).sort().map((file) => fs.readFileSync(path.join(migrations, file), "utf8")).join("\n");
 
 function journey(offset: number) {
   return {

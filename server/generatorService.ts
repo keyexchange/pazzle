@@ -12,7 +12,7 @@ import {
   timingSafeStringEqual,
 } from "./crypto.ts";
 import type { PazzleStore } from "./db.ts";
-import { applyLockoutFailure, evaluateLockoutStatus } from "./lockout.ts";
+import { type LockoutSnapshot, NO_FAILURES, applyLockoutFailure, attemptCounter, evaluateLockoutStatus } from "./lockout.ts";
 import {
   base32Encode,
   buildOtpAuthUri,
@@ -20,6 +20,7 @@ import {
   normalizeRecoveryCode,
   verifyTotpCode,
 } from "./totp.ts";
+import { type DeviceCookie, type DeviceTokens, type TrustedDevice, findTrustedDevice, trustDevice } from "./trustedDevices.ts";
 import { LOCKOUT_PROFILES, type SessionRecord } from "./types.ts";
 
 const ATTEMPT_TTL_MS = 120_000;
@@ -69,7 +70,7 @@ export class PazzleGeneratorService {
     this.now = options.now ?? Date.now;
   }
 
-  getStatus(session: SessionRecord): GeneratorStatusView {
+  getStatus(session: SessionRecord, deviceTokens?: DeviceTokens): GeneratorStatusView {
     const account = this.store.findAccountById(session.accountId);
     const config = account ? this.store.findGeneratorConfigByAccountId(account.id) : null;
     if (!account || !config) {
@@ -87,13 +88,10 @@ export class PazzleGeneratorService {
     }
     const nowMs = this.now();
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const device = findTrustedDevice(this.store, "generator", account.id, deviceTokens, nowMs);
     const lock = evaluateLockoutStatus(
       this.wasm,
-      {
-        failedAttempts: config.failedAttempts,
-        lockedUntilMs: config.lockedUntilMs,
-        lastFailureMs: config.lastFailureMs,
-      },
+      attemptCounter(device ?? config),
       policy,
       nowMs,
     );
@@ -217,6 +215,7 @@ export class PazzleGeneratorService {
     blindedElementHex: string;
     totpCode?: string;
     activeSessionAccountId?: string | null;
+    deviceTokens?: DeviceTokens;
   }) {
     const tenantId = normalizeTenant(params.tenantId);
     const username = normalizeUsername(params.username);
@@ -249,19 +248,16 @@ export class PazzleGeneratorService {
 
     const nowMs = this.now();
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const device = findTrustedDevice(this.store, "generator", account.id, params.deviceTokens, nowMs);
     const currentLock = evaluateLockoutStatus(
       this.wasm,
-      {
-        failedAttempts: config.failedAttempts,
-        lockedUntilMs: config.lockedUntilMs,
-        lastFailureMs: config.lastFailureMs,
-      },
+      attemptCounter(device ?? config),
       policy,
       nowMs,
     );
 
     if (currentLock.autoResetApplied) {
-      this.store.updateGeneratorLockout(account.id, 0, 0, 0, nowMs);
+      this.saveAttempts(account.id, device, NO_FAILURES, nowMs);
       this.store.appendAuditEvent({
         accountId: account.id,
         tenantId,
@@ -331,13 +327,7 @@ export class PazzleGeneratorService {
 
       if (!mfaOk) {
         const updated = applyLockoutFailure(this.wasm, currentLock.state, policy, nowMs);
-        this.store.updateGeneratorLockout(
-          account.id,
-          updated.state.failedAttempts,
-          updated.state.lockedUntilMs,
-          updated.state.lastFailureMs,
-          nowMs,
-        );
+        this.saveAttempts(account.id, device, updated.state, nowMs);
         this.store.appendAuditEvent({
           accountId: account.id,
           tenantId,
@@ -383,13 +373,7 @@ export class PazzleGeneratorService {
     if (!isSetup) {
       // Count every active evaluation as a pending failure until /confirm proves the journey matched.
       const pending = applyLockoutFailure(this.wasm, currentLock.state, policy, nowMs);
-      this.store.updateGeneratorLockout(
-        account.id,
-        pending.state.failedAttempts,
-        pending.state.lockedUntilMs,
-        pending.state.lastFailureMs,
-        nowMs,
-      );
+      this.saveAttempts(account.id, device, pending.state, nowMs);
     }
 
     return {
@@ -411,7 +395,8 @@ export class PazzleGeneratorService {
     attemptId: string;
     verifierHex: string;
     activeSessionAccountId?: string | null;
-  }) {
+    deviceTokens?: DeviceTokens;
+  }): { confirmed: true; activated: boolean; device: DeviceCookie } {
     const tenantId = normalizeTenant(params.tenantId);
     const username = normalizeUsername(params.username);
     const attemptId = typeof params.attemptId === "string" ? params.attemptId.toLowerCase() : "";
@@ -452,23 +437,27 @@ export class PazzleGeneratorService {
         detail: { totpEnabled: config.totpEnabled },
         createdAtMs: nowMs,
       });
-      return { confirmed: true as const, activated: true as const };
+      // Browsers trusted for an earlier generator have not proven this journey.
+      this.store.deleteTrustedDevices(account.id, "generator");
+      return { confirmed: true, activated: true, device: trustDevice(this.store, "generator", account.id, null, nowMs) };
     }
 
+    const device = findTrustedDevice(this.store, "generator", account.id, params.deviceTokens, nowMs);
     if (config.verifierHmacHex && timingSafeStringEqual(candidateHmac, config.verifierHmacHex)) {
-      this.store.updateGeneratorLockout(account.id, 0, 0, 0, nowMs);
-      return { confirmed: true as const, activated: false as const };
+      this.saveAttempts(account.id, device, NO_FAILURES, nowMs);
+      return { confirmed: true, activated: false, device: trustDevice(this.store, "generator", account.id, device, nowMs) };
     }
 
-    const isLocked = config.lockedUntilMs > nowMs;
-    const remainingMs = Math.max(0, config.lockedUntilMs - nowMs);
+    const { failedAttempts, lockedUntilMs, lastFailureMs } = attemptCounter(device ?? config);
+    const isLocked = lockedUntilMs > nowMs;
+    const remainingMs = Math.max(0, lockedUntilMs - nowMs);
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
     this.store.appendAuditEvent({
       accountId: account.id,
       tenantId,
       username,
       eventType: isLocked ? "GENERATOR_LOCKOUT" : "GENERATOR_FAIL",
-      detail: { reason: "verifier_mismatch", failedAttempts: config.failedAttempts },
+      detail: { reason: "verifier_mismatch", failedAttempts },
       createdAtMs: nowMs,
     });
     throw new ServiceError(
@@ -478,11 +467,11 @@ export class PazzleGeneratorService {
         ? `Journey did not match. Generator locked for ${Math.ceil(remainingMs / 1000)}s.`
         : "Journey did not match your saved generator setup. Do not paste this password.",
       {
-        failedAttempts: config.failedAttempts,
+        failedAttempts,
         remainingMs,
-        lockedUntilMs: config.lockedUntilMs,
-        nextFailureDelayMs: this.wasm.lockoutDelayMs(policy, config.failedAttempts + 1),
-        autoResetAtMs: config.lastFailureMs > 0 ? config.lastFailureMs + policy.autoResetQuietMs : null,
+        lockedUntilMs,
+        nextFailureDelayMs: this.wasm.lockoutDelayMs(policy, failedAttempts + 1),
+        autoResetAtMs: lastFailureMs > 0 ? lastFailureMs + policy.autoResetQuietMs : null,
       },
     );
   }
@@ -523,6 +512,15 @@ export class PazzleGeneratorService {
       recoveryNote:
         "This file contains your public salt, visual marker, and derivation settings. It does NOT contain your journey, TOTP secret, or the server's encrypted OPRF key. If this server or your account is deleted, this file alone cannot reproduce your derived passwords; recovery requires the server backup and its encryption key.",
     };
+  }
+
+  /** A trusted browser is counted on its own; everyone else shares the generator's counter. */
+  private saveAttempts(accountId: string, device: TrustedDevice | null, state: LockoutSnapshot, nowMs: number): void {
+    if (device) {
+      this.store.updateTrustedDeviceLockout(device.tokenHashHex, state, nowMs);
+    } else {
+      this.store.updateGeneratorLockout(accountId, state.failedAttempts, state.lockedUntilMs, state.lastFailureMs, nowMs);
+    }
   }
 
   private safeOprfEvaluate(oprfSeedHex: string, blindedHex: string): string {

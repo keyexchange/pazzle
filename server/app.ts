@@ -12,6 +12,7 @@ import {
   validateSequencePayload,
 } from "./authService.ts";
 import { randomHex, timingSafeStringEqual } from "./crypto.ts";
+import { DEVICE_TTL_MS, type DeviceCookie, type DeviceTokens } from "./trustedDevices.ts";
 import type { PazzleStore } from "./db.ts";
 import type { PazzleGeneratorService } from "./generatorService.ts";
 import { LOCKOUT_PROFILES } from "./types.ts";
@@ -157,11 +158,23 @@ export function createRequestHandler(options: AppOptions) {
   const securePrefix = basePath ? "__Secure-" : "__Host-";
   const sessionCookieName = secureCookies ? `${securePrefix}pazzle_session` : "pazzle_session";
   const csrfCookieName = secureCookies ? `${securePrefix}pazzle_csrf` : "pazzle_csrf";
+  const deviceCookiePrefix = secureCookies ? `${securePrefix}pazzle_device_` : "pazzle_device_";
   const cookie = (
     name: string,
     value: string,
     opts: { httpOnly: boolean; secure: boolean; maxAgeSec: number },
   ): string => formatCookie(name, value, { ...opts, path: cookiePath });
+
+  function deviceTokens(cookies: Record<string, string>): DeviceTokens {
+    return Object.fromEntries(
+      Object.entries(cookies)
+        .filter(([name]) => name.startsWith(deviceCookiePrefix))
+        .map(([name, token]) => [name.slice(deviceCookiePrefix.length), token]),
+    );
+  }
+
+  const deviceCookie = (device: DeviceCookie): string =>
+    cookie(`${deviceCookiePrefix}${device.id}`, device.token, { httpOnly: true, secure: secureCookies, maxAgeSec: DEVICE_TTL_MS / 1000 });
 
   function setSecurityHeaders(res: ServerResponse, isApi: boolean): void {
     res.setHeader(
@@ -362,6 +375,7 @@ export function createRequestHandler(options: AppOptions) {
               secure: secureCookies,
               maxAgeSec: 1800,
             }),
+            deviceCookie(enrolled.device),
           ],
         );
         return;
@@ -372,7 +386,7 @@ export function createRequestHandler(options: AppOptions) {
         const body = await readJsonBody(req);
         const tenantId = normalizeTenant(body.tenantId ?? "default-org");
         const username = normalizeUsername(body.username);
-        const challenge = options.auth.issueChallenge({ tenantId, username });
+        const challenge = options.auth.issueChallenge({ tenantId, username, deviceTokens: deviceTokens(cookies) });
         sendJson(res, 200, challenge);
         return;
       }
@@ -390,6 +404,7 @@ export function createRequestHandler(options: AppOptions) {
           username,
           challengeNonce,
           sequence,
+          deviceTokens: deviceTokens(cookies),
         });
         sendJson(
           res,
@@ -410,6 +425,7 @@ export function createRequestHandler(options: AppOptions) {
               secure: secureCookies,
               maxAgeSec: 1800,
             }),
+            deviceCookie(verified.device),
           ],
         );
         return;
@@ -448,6 +464,7 @@ export function createRequestHandler(options: AppOptions) {
           session: active.session,
           currentSequence,
           newSequence,
+          deviceTokens: deviceTokens(cookies),
         });
         sendJson(res, 200, { account });
         return;
@@ -519,7 +536,7 @@ export function createRequestHandler(options: AppOptions) {
           if (!active) {
             throw new ServiceError(401, "UNAUTHENTICATED", "Sign in to view generator status.");
           }
-          sendJson(res, 200, options.generator.getStatus(active.session));
+          sendJson(res, 200, options.generator.getStatus(active.session, deviceTokens(cookies)));
           return;
         }
         if (pathname === "/api/generator/export" && method === "GET") {
@@ -546,6 +563,7 @@ export function createRequestHandler(options: AppOptions) {
             username: String(body.username ?? ""),
             blindedElementHex: String(body.blindedElementHex ?? ""),
             totpCode: typeof body.totpCode === "string" ? body.totpCode : undefined,
+            deviceTokens: deviceTokens(cookies),
             activeSessionAccountId: active?.session.accountId ?? null,
           });
           sendJson(res, 200, out);
@@ -554,14 +572,15 @@ export function createRequestHandler(options: AppOptions) {
         if (pathname === "/api/generator/confirm" && method === "POST") {
           verifyCsrf(req, cookies);
           const body = await readJsonBody(req);
-          const out = options.generator.confirmAttempt({
+          const { device, ...out } = options.generator.confirmAttempt({
             tenantId: String(body.tenantId ?? ""),
             username: String(body.username ?? ""),
             attemptId: String(body.attemptId ?? ""),
             verifierHex: String(body.verifierHex ?? ""),
             activeSessionAccountId: active?.session.accountId ?? null,
+            deviceTokens: deviceTokens(cookies),
           });
-          sendJson(res, 200, out);
+          sendJson(res, 200, out, [deviceCookie(device)]);
           return;
         }
         if (pathname === "/api/generator/disable" && method === "POST") {

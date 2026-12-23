@@ -77,6 +77,9 @@ export interface SessionRecord {
   revoked: boolean;
 }
 
+/** Which journey a trusted browser has proven. */
+export type DeviceScope = "signin" | "generator";
+
 export interface AuditEventRecord {
   id: number;
   accountId: string | null;
