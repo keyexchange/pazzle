@@ -97,6 +97,18 @@ export function rollRandomJourney(opts: {
   return { palaceId, palaceRandom, targetBits: opts.targetBits, moves };
 }
 
+/** True when these moves in this palace are exactly the ones that were drawn. */
+export function isSameJourney(journey: RandomJourney, palaceId: number, moves: readonly PalaceMove[]): boolean {
+  return (
+    journey.palaceId === palaceId &&
+    journey.moves.length === moves.length &&
+    journey.moves.every((m, i) => {
+      const other = moves[i]!;
+      return m.locus === other.locus && m.item === other.item && m.action === other.action && m.view === other.view && m.tint === other.tint;
+    })
+  );
+}
+
 export interface JourneyStrength {
   moveCount: number;
   /** Bits from the moves alone: moveCount x log2(states per move). */

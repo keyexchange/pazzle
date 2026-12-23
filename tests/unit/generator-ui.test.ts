@@ -69,6 +69,16 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+/** Setup needs a journey above the policy minimum, so vary the thing, action and glow. */
+function placeStrongJourney(app: PazzleApp): void {
+  for (let i = 0; i < 6; i += 1) {
+    app.selectThing((i * 7) % 24);
+    app.selectAction(i);
+    app.selectTint(i % 4);
+    app.placeAt((i * 11) % 24);
+  }
+}
+
 async function flush(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -271,7 +281,7 @@ describe("PazzleApp generator & Vault MFA UI", () => {
     root.querySelector<HTMLButtonElement>("[data-role='undo']")!.click();
     app.placeAt(15);
     root.querySelector<HTMLButtonElement>("[data-role='start-over']")!.click();
-    for (let i = 0; i < 6; i += 1) app.placeAt(i * 3);
+    placeStrongJourney(app);
 
     // Edit inputs
     const tenantIn = root.querySelector<HTMLInputElement>("#gen-tenant")!;
@@ -416,12 +426,12 @@ describe("PazzleApp generator & Vault MFA UI", () => {
     const siteIn4 = root.querySelector<HTMLInputElement>("#gen-site")!;
     siteIn4.value = "example.com";
     siteIn4.dispatchEvent(new Event("input"));
-    for (let i = 0; i < 6; i += 1) app.placeAt(i * 3);
+    placeStrongJourney(app);
     status = { ...status, status: "pending", configured: false };
     await app.refreshGeneratorStatus();
     await app.submitGenerate();
     // Second pending setup run replaces existing genRootTimer
-    for (let i = 0; i < 6; i += 1) app.placeAt(i * 3);
+    placeStrongJourney(app);
     status = { ...status, status: "pending", configured: false };
     await app.refreshGeneratorStatus();
     await app.submitGenerate();
