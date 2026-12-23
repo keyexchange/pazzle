@@ -13,6 +13,7 @@ const APP_VERSION = "2.2.0";
 const MAX_BODY_BYTES = 64 * 1024;
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const CHALLENGE_TTL_MS = 60 * 1000;
+const REAUTH_WINDOW_MS = 2 * 60 * 1000;
 const ATTEMPT_TTL_MS = 120 * 1000;
 const RATE_LIMIT_PER_MIN = 120;
 // A claim only loses to another claim, and those lock the account after a few, so this is rarely reached.
@@ -628,6 +629,18 @@ export function createWorkerHandler(wasmExports, options = {}) {
       return { sess, acct };
     }
 
+    /**
+     * Sessions are only created by replaying (or enrolling) a journey, and signing in again issues
+     * a new one, so a stolen older session never becomes recent.
+     */
+    function hasRecentJourney(sess) {
+      return nowMs - Number(sess.created_at_ms) <= REAUTH_WINDOW_MS;
+    }
+
+    function reauthRequired() {
+      return new HttpError(403, "REAUTH_REQUIRED", "Replay your sign-in journey to confirm this change.");
+    }
+
     async function issueSession(acct) {
       const sessionToken = randomHex(32);
       const csrfToken = randomHex(32);
@@ -887,6 +900,7 @@ export function createWorkerHandler(wasmExports, options = {}) {
         verifyCsrf();
         const active = await getActiveSession();
         if (!active) throw new HttpError(401, "UNAUTHENTICATED", "Sign in before deleting an account.");
+        if (!hasRecentJourney(active.sess)) throw reauthRequired();
         await db.batch([
           db.prepare("DELETE FROM generator_attempts WHERE account_id = ?").bind(active.acct.id),
           db.prepare("DELETE FROM generator_recovery_codes WHERE account_id = ?").bind(active.acct.id),
@@ -937,9 +951,12 @@ export function createWorkerHandler(wasmExports, options = {}) {
         let totpSecretBase32 = null;
         let otpauthUri = null;
         let recoveryCodes = [];
+        // Replacing an active generator's keys would silently lose every password made with them.
+        // Each statement checks this itself, so a confirm running at the same time cannot slip in.
+        const notActive = "NOT EXISTS (SELECT 1 FROM generator_configs WHERE account_id = ? AND status = 'active')";
         const stmts = [
-          db.prepare("DELETE FROM generator_attempts WHERE account_id = ?").bind(active.acct.id),
-          db.prepare("DELETE FROM generator_recovery_codes WHERE account_id = ?").bind(active.acct.id),
+          db.prepare(`DELETE FROM generator_attempts WHERE account_id = ? AND ${notActive}`).bind(active.acct.id, active.acct.id),
+          db.prepare(`DELETE FROM generator_recovery_codes WHERE account_id = ? AND ${notActive}`).bind(active.acct.id, active.acct.id),
         ];
         if (enableTotp) {
           const sec = new Uint8Array(20);
@@ -950,14 +967,16 @@ export function createWorkerHandler(wasmExports, options = {}) {
           recoveryCodes = generateRecoveryCodes(8);
         }
         stmts.push(
-          db.prepare(`INSERT INTO generator_configs (account_id, tenant_id, username, status, user_seed_hex, oprf_seed_enc, verifier_hmac_hex, kdf_memory, kdf_passes, kdf_parallelism, totp_enabled, totp_secret_enc, totp_last_step, failed_attempts, locked_until_ms, last_failure_ms, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 'pending', ?, ?, NULL, 65536, 3, 1, ?, ?, -1, 0, 0, 0, ?, ?) ON CONFLICT(account_id) DO UPDATE SET status='pending', user_seed_hex=excluded.user_seed_hex, oprf_seed_enc=excluded.oprf_seed_enc, verifier_hmac_hex=NULL, totp_enabled=excluded.totp_enabled, totp_secret_enc=excluded.totp_secret_enc, totp_last_step=-1, failed_attempts=0, locked_until_ms=0, last_failure_ms=0, updated_at_ms=excluded.updated_at_ms`)
+          db.prepare(`INSERT INTO generator_configs (account_id, tenant_id, username, status, user_seed_hex, oprf_seed_enc, verifier_hmac_hex, kdf_memory, kdf_passes, kdf_parallelism, totp_enabled, totp_secret_enc, totp_last_step, failed_attempts, locked_until_ms, last_failure_ms, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 'pending', ?, ?, NULL, 65536, 3, 1, ?, ?, -1, 0, 0, 0, ?, ?) ON CONFLICT(account_id) DO UPDATE SET status='pending', user_seed_hex=excluded.user_seed_hex, oprf_seed_enc=excluded.oprf_seed_enc, verifier_hmac_hex=NULL, totp_enabled=excluded.totp_enabled, totp_secret_enc=excluded.totp_secret_enc, totp_last_step=-1, failed_attempts=0, locked_until_ms=0, last_failure_ms=0, updated_at_ms=excluded.updated_at_ms WHERE generator_configs.status <> 'active'`)
             .bind(active.acct.id, active.acct.tenant_id, active.acct.username, userSeedHex, oprfSeedEnc, enableTotp ? 1 : 0, totpSecretEnc, nowMs, nowMs),
         );
         for (const c of recoveryCodes) {
           const h = await hmacSha256Hex(pepperBytes, `recovery:${active.acct.id}:${normalizeRecovery(c)}`);
-          stmts.push(db.prepare("INSERT INTO generator_recovery_codes (account_id, code_hmac_hex, consumed, created_at_ms) VALUES (?, ?, 0, ?)").bind(active.acct.id, h, nowMs));
+          stmts.push(db.prepare(`INSERT INTO generator_recovery_codes (account_id, code_hmac_hex, consumed, created_at_ms) SELECT ?, ?, 0, ? WHERE ${notActive}`).bind(active.acct.id, h, nowMs, active.acct.id));
         }
         await db.batch(stmts);
+        const saved = await db.prepare("SELECT status FROM generator_configs WHERE account_id = ? LIMIT 1").bind(active.acct.id).first();
+        if (saved?.status === "active") throw new HttpError(409, "GENERATOR_ACTIVE", "Your generator is already active. Turn it off before setting up a new one.");
         await appendAudit(active.acct.id, active.acct.tenant_id, active.acct.username, "GENERATOR_SETUP", { totpEnabled: enableTotp });
         return jsonResp(200, { status: "pending", userSeedHex, seedMarker: wasm.seedMarker(userSeedHex), kdf: { memoryKiB: 65536, passes: 3, parallelism: 1 }, totpEnabled: enableTotp, otpauthUri, totpSecretBase32, recoveryCodes }, isHttps);
       }
@@ -1049,7 +1068,10 @@ export function createWorkerHandler(wasmExports, options = {}) {
         const cand = await hmacSha256Hex(pepperBytes, `verifier:${acct.id}:${verifierHex}`);
         if (Number(att.is_setup) === 1) {
           if (active?.acct.id !== acct.id) throw new HttpError(401, "UNAUTHENTICATED", "Sign in to confirm generator setup.");
-          await db.prepare("UPDATE generator_configs SET status = 'active', verifier_hmac_hex = ?, failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE account_id = ?").bind(cand, nowMs, acct.id).run();
+          // A new setup deletes earlier attempts, so requiring this attempt to still exist means the
+          // keys being activated are the ones this journey was evaluated with.
+          const activated = await db.prepare("UPDATE generator_configs SET status = 'active', verifier_hmac_hex = ?, failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0, updated_at_ms = ? WHERE account_id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM generator_attempts WHERE attempt_id = ?) RETURNING account_id").bind(cand, nowMs, acct.id, attemptId).first();
+          if (!activated) throw new HttpError(409, "GENERATOR_ACTIVE", "This generator was already confirmed or set up again. Check it in Vault.");
           await appendAudit(acct.id, tenantId, username, "GENERATOR_ACTIVATED", { totpEnabled: Number(cfg.totp_enabled) === 1 });
           return jsonResp(200, { confirmed: true, activated: true }, isHttps);
         }
@@ -1068,11 +1090,17 @@ export function createWorkerHandler(wasmExports, options = {}) {
         verifyCsrf();
         const active = await getActiveSession();
         if (!active) throw new HttpError(401, "UNAUTHENTICATED", "Sign in before turning off the generator.");
+        // Canceling a pending setup loses nothing. An active generator needs a recent journey.
+        const allowed = "(? = 1 OR NOT EXISTS (SELECT 1 FROM generator_configs WHERE account_id = ? AND status = 'active'))";
+        const recent = hasRecentJourney(active.sess) ? 1 : 0;
         await db.batch([
-          db.prepare("DELETE FROM generator_attempts WHERE account_id = ?").bind(active.acct.id),
-          db.prepare("DELETE FROM generator_recovery_codes WHERE account_id = ?").bind(active.acct.id),
-          db.prepare("DELETE FROM generator_configs WHERE account_id = ?").bind(active.acct.id),
+          db.prepare(`DELETE FROM generator_attempts WHERE account_id = ? AND ${allowed}`).bind(active.acct.id, recent, active.acct.id),
+          db.prepare(`DELETE FROM generator_recovery_codes WHERE account_id = ? AND ${allowed}`).bind(active.acct.id, recent, active.acct.id),
+          db.prepare(`DELETE FROM generator_configs WHERE account_id = ? AND ${allowed}`).bind(active.acct.id, recent, active.acct.id),
         ]);
+        if (!recent && (await db.prepare("SELECT status FROM generator_configs WHERE account_id = ? LIMIT 1").bind(active.acct.id).first())?.status === "active") {
+          throw reauthRequired();
+        }
         await appendAudit(active.acct.id, active.acct.tenant_id, active.acct.username, "GENERATOR_DISABLED", {});
         return jsonResp(200, { disabled: true }, isHttps);
       }

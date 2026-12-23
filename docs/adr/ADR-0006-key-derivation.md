@@ -44,7 +44,7 @@ A human-chosen palace journey carries far less entropy than a 256-bit digest sug
 ### Server API and Google Authenticator gate
 
 - `GET /api/generator/status` (session): returns setup status, personal marker, KDF parameters, TOTP flag, remaining recovery codes, and separate generator lockout state.
-- `POST /api/generator/setup` (session + CSRF): creates `user_seed`, encrypted `oprf_seed`, and optionally a 20-byte RFC 6238 TOTP secret (encrypted at rest with AES-256-GCM) plus 8 one-time `XXXX-XXXX-XXXX` recovery codes (stored only as HMAC-SHA256 hashes). State starts as `pending`.
+- `POST /api/generator/setup` (session + CSRF): creates `user_seed`, encrypted `oprf_seed`, and optionally a 20-byte RFC 6238 TOTP secret (encrypted at rest with AES-256-GCM) plus 8 one-time `XXXX-XXXX-XXXX` recovery codes (stored only as HMAC-SHA256 hashes). State starts as `pending`. Refused with `409 GENERATOR_ACTIVE` while a generator is active.
 - `POST /api/generator/evaluate` (CSRF):
   1. Checks per-IP rate limit and separate per-account generator exponential lockout (with quiet auto-reset).
   2. When TOTP is enabled, validates a 6-digit SHA-1 RFC 6238 code (30 s period, ±1 step, rejecting any step `<= totp_last_step`) or consumes one recovery code **before** running the OPRF. Missing code returns `401 TOTP_REQUIRED`; invalid/reused code increments failure count (`401 TOTP_INVALID` / `429 GENERATOR_LOCKED`).
@@ -52,7 +52,7 @@ A human-chosen palace journey carries far less entropy than a 256-bit digest sug
   4. Unknown accounts, accounts without a generator, and pending setups queried without the owning session receive deterministic decoy seeds and decoy OPRF evaluations derived from `HMAC-SHA256(pepper, ...)`.
 - `POST /api/generator/confirm` (CSRF): consumes `attemptId`. In setup mode (requiring the owning session), stores the verifier HMAC and sets `status = 'active'`. In active mode, constant-time matches reset the generator lockout counter; mismatches keep the failure and return `401 VERIFIER_MISMATCH` or `429 GENERATOR_LOCKED`.
 - `GET /api/generator/export` (session): downloads a non-secret JSON settings bundle (`userSeedHex`, `seedMarker`, `kdf`, `totpEnabled`, recovery note).
-- `POST /api/generator/disable` (session + CSRF): removes generator config, pending attempts, and recovery codes.
+- `POST /api/generator/disable` (session + CSRF): removes generator config, pending attempts, and recovery codes. An active generator can only be removed from a session created within the last 2 minutes.
 
 ### Local QR rendering
 

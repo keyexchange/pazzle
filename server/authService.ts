@@ -31,6 +31,7 @@ const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const TENANT_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
 const SESSION_TTL_MS = 30 * 60 * 1000; // 30-minute bounded session
 const CHALLENGE_TTL_MS = 60 * 1000; // 60-second single-use challenge
+const REAUTH_WINDOW_MS = 2 * 60 * 1000; // how recently a journey must have been replayed to destroy data
 
 export class ServiceError extends Error {
   readonly status: number;
@@ -202,6 +203,17 @@ function varietyHint(protocol: ProtocolVersion): string {
   return protocol === 2
     ? "Visit stations off the numbered walk, use different things, and vary actions, views, or tints."
     : "Vary nodes, gestures, camera angles, or harmonics.";
+}
+
+/**
+ * Destroying a generator loses every password made with it, so a session alone is not enough.
+ * Sessions are only created by replaying (or enrolling) a journey, and signing in again issues a
+ * new one, so a stolen older session never becomes fresh.
+ */
+export function requireRecentJourney(session: SessionRecord, nowMs: number): void {
+  if (nowMs - session.createdAtMs > REAUTH_WINDOW_MS) {
+    throw new ServiceError(403, "REAUTH_REQUIRED", "Replay your sign-in journey to confirm this change.");
+  }
 }
 
 export function maskUsername(username: string): string {
@@ -734,6 +746,7 @@ export class PazzleAuthService {
 
   deleteAccount(session: SessionRecord): void {
     const nowMs = this.now();
+    requireRecentJourney(session, nowMs);
     this.store.revokeAllSessionsForAccount(session.accountId);
     this.store.appendAuditEvent({
       accountId: null,
