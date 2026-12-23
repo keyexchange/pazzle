@@ -26,7 +26,7 @@ Pazzle is a local prototype. This model describes the controls in the code; it i
 | Information disclosure | XSS token theft or PII leak | `HttpOnly` session cookies (never in `localStorage` or `sessionStorage`); masked usernames in the UI; no secrets or sequences logged | `IMPLEMENTED` |
 | Information disclosure | Offline database theft | Peppered Argon2id verifiers, AES-256-GCM metadata and SHA-256 hashed session tokens | `IMPLEMENTED` |
 | Information disclosure | Study or practice data left on the device | Study and blind practice are compared on the device and are not sent to the server | `IMPLEMENTED` |
-| Denial of service | Flooding Argon2id verification or lockout griefing | Per-IP sliding-window rate limiting (`429 Retry-After`); 64 KB body cap; quiet-window auto-reset prevents permanent lockout | `IMPLEMENTED` |
+| Denial of service | Flooding Argon2id verification or lockout griefing | Per-IP sliding-window rate limiting (`429 Retry-After`); 64 KB body cap; browsers that proved the journey keep their own attempt counter, so strangers failing on purpose cannot lock them out | `IMPLEMENTED` |
 | Elevation of privilege | Cross-account access (IDOR/BOLA) or memory corruption | Session-scoped account lookup on every mutation; `#![deny(unsafe_code)]` Rust core with no raw pointer operations | `IMPLEMENTED` |
 
 ## Observation and shoulder surfing
@@ -56,6 +56,7 @@ See [ADR-0006](adr/ADR-0006-key-derivation.md) for the full design. Key controls
 |---|---|---|
 | Fast offline guessing of a leaked site hash | Server-assisted RFC 9497 OPRF (`ristretto255-SHA512`) + client Argon2id (`64 MiB`, `3` passes, `p = 1`) salted with persistent 256-bit `user_seed` | If an attacker steals `oprf_seed`, `PAZZLE_ENC_KEY`, `verifier_hmac`, and `PAZZLE_PEPPER_KEY`, weak journeys can be guessed offline at Argon2id cost per guess |
 | Rainbow tables across accounts | Unique per-account 256-bit `user_seed` and unique per-account encrypted `oprf_seed` | None for distinct accounts; users should keep the same seed per account |
+| Locking the owner out by failing on purpose | A browser that proved the sign-in journey, or separately the generator journey, gets an `HttpOnly` trust cookie and its own lockout counter with the same policy. Trust lasts 180 days from last use, covers at most 20 browsers, and is dropped for other browsers when the journey changes | A browser the owner never used shares the strangers' counter, so it can still be locked out during an attack. A stolen trust cookie gives its own limited set of guesses, not access |
 | Unconfirmed OPRF oracle probing | Every active `/api/generator/evaluate` counts immediately as a failure until `/api/generator/confirm` supplies the matching verifier HMAC | Bounded by the separate generator exponential lockout and per-IP rate limit (120 req/min) |
 | Client-side TOTP bypass | RFC 6238 SHA-1 TOTP (6 digits, 30 s, ±1 step) is verified on the server **before** evaluating the OPRF; accepted steps are persisted (`totp_last_step`) to reject replay | Returning `401 TOTP_REQUIRED` when `totpCode` is omitted reveals that TOTP is enabled on that account |
 | Lost authenticator device | 8 one-time recovery codes (`XXXX-XXXX-XXXX`), shown once, stored only as HMAC-SHA256 hashes, consumed atomically | Losing both phone and recovery codes prevents derivation |

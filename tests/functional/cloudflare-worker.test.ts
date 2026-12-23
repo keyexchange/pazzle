@@ -69,7 +69,8 @@ describe("Cloudflare Pages Worker (workerCore.js)", () => {
     const handle = createWorkerHandler(inst.exports, { now: () => nowMs });
 
     const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(fs.readFileSync(path.resolve("deploy/cloudflare/migrations/0001_pazzle_schema.sql"), "utf8"));
+    const migrations = path.resolve("deploy/cloudflare/migrations");
+    for (const file of fs.readdirSync(migrations).sort()) sqlite.exec(fs.readFileSync(path.join(migrations, file), "utf8"));
     const env = {
       DB: makeD1(sqlite),
       PAZZLE_PEPPER_KEY: crypto.randomBytes(32).toString("hex"),

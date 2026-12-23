@@ -17,7 +17,8 @@ import {
   verifyCommitment,
 } from "./crypto.ts";
 import type { PazzleStore } from "./db.ts";
-import { applyLockoutFailure, evaluateLockoutStatus } from "./lockout.ts";
+import { type LockoutSnapshot, NO_FAILURES, applyLockoutFailure, attemptCounter, evaluateLockoutStatus } from "./lockout.ts";
+import { type DeviceCookie, type DeviceTokens, type TrustedDevice, findTrustedDevice, trustDevice } from "./trustedDevices.ts";
 import {
   type AccountRecord,
   type AuditEventRecord,
@@ -278,6 +279,7 @@ export class PazzleAuthService {
     sessionToken: string;
     csrfToken: string;
     evaluation: Omit<WasmEntropyEvaluation, "commitmentHex" | "canonicalHex">;
+    device: DeviceCookie;
   } {
     const tenantId = normalizeTenant(params.tenantId);
     const username = normalizeUsername(params.username);
@@ -370,11 +372,12 @@ export class PazzleAuthService {
       account: this.toPublicAccount(record, nowMs),
       sessionToken,
       csrfToken,
+      device: trustDevice(this.store, "signin", accountId, null, nowMs),
       evaluation: publicEval,
     };
   }
 
-  issueChallenge(params: { tenantId: string; username: string }): {
+  issueChallenge(params: { tenantId: string; username: string; deviceTokens?: DeviceTokens }): {
     challengeNonce: string;
     expiresAtMs: number;
     lockout: {
@@ -421,19 +424,16 @@ export class PazzleAuthService {
     }
 
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const device = findTrustedDevice(this.store, "signin", account.id, params.deviceTokens, nowMs);
     const status = evaluateLockoutStatus(
       this.wasm,
-      {
-        failedAttempts: account.failedAttempts,
-        lockedUntilMs: account.lockedUntilMs,
-        lastFailureMs: account.lastFailureMs,
-      },
+      attemptCounter(device ?? account),
       policy,
       nowMs,
     );
 
     if (status.autoResetApplied) {
-      this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+      this.saveAttempts(account.id, device, NO_FAILURES, nowMs);
       this.store.appendAuditEvent({
         accountId: account.id,
         tenantId,
@@ -464,10 +464,12 @@ export class PazzleAuthService {
     username: string;
     challengeNonce: string;
     sequence: SequenceSubmission;
+    deviceTokens?: DeviceTokens;
   }): {
     account: ReturnType<PazzleAuthService["toPublicAccount"]>;
     sessionToken: string;
     csrfToken: string;
+    device: DeviceCookie;
   } {
     const tenantId = normalizeTenant(params.tenantId);
     const username = normalizeUsername(params.username);
@@ -498,19 +500,16 @@ export class PazzleAuthService {
     }
 
     const policy = LOCKOUT_PROFILES[account.lockoutProfile];
+    const device = findTrustedDevice(this.store, "signin", account.id, params.deviceTokens, nowMs);
     const currentStatus = evaluateLockoutStatus(
       this.wasm,
-      {
-        failedAttempts: account.failedAttempts,
-        lockedUntilMs: account.lockedUntilMs,
-        lastFailureMs: account.lastFailureMs,
-      },
+      attemptCounter(device ?? account),
       policy,
       nowMs,
     );
 
     if (currentStatus.autoResetApplied) {
-      this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+      this.saveAttempts(account.id, device, NO_FAILURES, nowMs);
       this.store.appendAuditEvent({
         accountId: account.id,
         tenantId,
@@ -550,13 +549,7 @@ export class PazzleAuthService {
         policy,
         nowMs,
       );
-      this.store.updateAccountLockout(
-        account.id,
-        updated.state.failedAttempts,
-        updated.state.lockedUntilMs,
-        updated.state.lastFailureMs,
-        nowMs,
-      );
+      this.saveAttempts(account.id, device, updated.state, nowMs);
       this.store.appendAuditEvent({
         accountId: account.id,
         tenantId,
@@ -583,8 +576,8 @@ export class PazzleAuthService {
       });
     }
 
-    // Valid match: clear lockout counters and issue a fresh session.
-    this.store.updateAccountLockout(account.id, 0, 0, 0, nowMs);
+    // Valid match: clear the counter this browser was held to and issue a fresh session.
+    this.saveAttempts(account.id, device, NO_FAILURES, nowMs);
     this.store.appendAuditEvent({
       accountId: account.id,
       tenantId,
@@ -594,18 +587,13 @@ export class PazzleAuthService {
       createdAtMs: nowMs,
     });
 
-    const refreshed: AccountRecord = {
-      ...account,
-      failedAttempts: 0,
-      lockedUntilMs: 0,
-      lastFailureMs: 0,
-      updatedAtMs: nowMs,
-    };
+    const refreshed = this.store.findAccountById(account.id)!;
     const { sessionToken, csrfToken } = this.issueSession(refreshed, nowMs);
     return {
       account: this.toPublicAccount(refreshed, nowMs),
       sessionToken,
       csrfToken,
+      device: trustDevice(this.store, "signin", account.id, device, nowMs),
     };
   }
 
@@ -633,6 +621,7 @@ export class PazzleAuthService {
     session: SessionRecord;
     currentSequence: SequenceSubmission;
     newSequence: SequenceSubmission;
+    deviceTokens?: DeviceTokens;
   }): ReturnType<PazzleAuthService["toPublicAccount"]> {
     const account = this.store.findAccountById(params.session.accountId);
     if (!account) {
@@ -695,6 +684,9 @@ export class PazzleAuthService {
       metadataEnc,
       updatedAtMs: nowMs,
     });
+    // Other browsers were trusted for the old journey, which may be why it is being changed.
+    const device = findTrustedDevice(this.store, "signin", account.id, params.deviceTokens, nowMs);
+    this.store.deleteTrustedDevices(account.id, "signin", device?.tokenHashHex);
     this.store.appendAuditEvent({
       accountId: account.id,
       tenantId: account.tenantId,
@@ -757,6 +749,15 @@ export class PazzleAuthService {
       createdAtMs: nowMs,
     });
     this.store.deleteAccount(session.accountId);
+  }
+
+  /** A trusted browser is counted on its own; everyone else shares the account's counter. */
+  private saveAttempts(accountId: string, device: TrustedDevice | null, state: LockoutSnapshot, nowMs: number): void {
+    if (device) {
+      this.store.updateTrustedDeviceLockout(device.tokenHashHex, state, nowMs);
+    } else {
+      this.store.updateAccountLockout(accountId, state.failedAttempts, state.lockedUntilMs, state.lastFailureMs, nowMs);
+    }
   }
 
   private issueSession(account: AccountRecord, nowMs: number): { sessionToken: string; csrfToken: string } {

@@ -6,6 +6,13 @@ export interface LockoutSnapshot {
   lastFailureMs: number;
 }
 
+export const NO_FAILURES: Readonly<LockoutSnapshot> = { failedAttempts: 0, lockedUntilMs: 0, lastFailureMs: 0 };
+
+/** Just the counters of an account, generator or trusted device record. */
+export function attemptCounter(record: LockoutSnapshot): LockoutSnapshot {
+  return { failedAttempts: record.failedAttempts, lockedUntilMs: record.lockedUntilMs, lastFailureMs: record.lastFailureMs };
+}
+
 export interface LockoutStatus {
   state: LockoutSnapshot;
   isLocked: boolean;

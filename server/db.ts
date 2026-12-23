@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { LockoutSnapshot } from "./lockout.ts";
 import type {
   AccountRecord,
   AuditEventRecord,
+  DeviceScope,
   GeneratorAttemptRecord,
   GeneratorConfigRecord,
   LockoutProfileId,
@@ -278,6 +280,20 @@ export class PazzleStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_gen_recovery_account ON generator_recovery_codes(account_id, consumed);
+
+      CREATE TABLE IF NOT EXISTS trusted_devices (
+        token_hash_hex TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until_ms INTEGER NOT NULL DEFAULT 0,
+        last_failure_ms INTEGER NOT NULL DEFAULT 0,
+        expires_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_trusted_devices_account ON trusted_devices(account_id, scope, updated_at_ms DESC);
     `);
     this.migrateSchema();
   }
@@ -658,6 +674,56 @@ export class PazzleStore {
       .prepare("UPDATE generator_recovery_codes SET consumed = 1, consumed_at_ms = ? WHERE id = ? AND consumed = 0")
       .run(nowMs, row.id);
     return info.changes === 1;
+  }
+
+  findTrustedDevice(tokenHashHex: string, accountId: string, scope: DeviceScope, nowMs: number): LockoutSnapshot | null {
+    const row = this.db
+      .prepare("SELECT * FROM trusted_devices WHERE token_hash_hex = ? AND account_id = ? AND scope = ? AND expires_at_ms > ?")
+      .get(tokenHashHex, accountId, scope, nowMs) as
+      | { failed_attempts: number; locked_until_ms: number; last_failure_ms: number }
+      | undefined;
+    return row
+      ? { failedAttempts: row.failed_attempts, lockedUntilMs: row.locked_until_ms, lastFailureMs: row.last_failure_ms }
+      : null;
+  }
+
+  updateTrustedDeviceLockout(tokenHashHex: string, state: LockoutSnapshot, updatedAtMs: number): void {
+    this.db
+      .prepare(
+        "UPDATE trusted_devices SET failed_attempts = ?, locked_until_ms = ?, last_failure_ms = ?, updated_at_ms = ? WHERE token_hash_hex = ?",
+      )
+      .run(state.failedAttempts, state.lockedUntilMs, state.lastFailureMs, updatedAtMs, tokenHashHex);
+  }
+
+  /** Add or renew a device with no failures, then drop expired ones and all but the `keep` most recently used. */
+  saveTrustedDevice(d: {
+    tokenHashHex: string;
+    accountId: string;
+    scope: DeviceScope;
+    expiresAtMs: number;
+    nowMs: number;
+    keep: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO trusted_devices (token_hash_hex, account_id, scope, expires_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(token_hash_hex) DO UPDATE SET failed_attempts = 0, locked_until_ms = 0, last_failure_ms = 0,
+           expires_at_ms = excluded.expires_at_ms, updated_at_ms = excluded.updated_at_ms`,
+      )
+      .run(d.tokenHashHex, d.accountId, d.scope, d.expiresAtMs, d.nowMs);
+    this.db
+      .prepare(
+        `DELETE FROM trusted_devices WHERE account_id = ? AND scope = ? AND (expires_at_ms <= ? OR token_hash_hex NOT IN (
+           SELECT token_hash_hex FROM trusted_devices WHERE account_id = ? AND scope = ? ORDER BY updated_at_ms DESC, rowid DESC LIMIT ?))`,
+      )
+      .run(d.accountId, d.scope, d.nowMs, d.accountId, d.scope, d.keep);
+  }
+
+  /** Forget every trusted device for this purpose, except optionally one. */
+  deleteTrustedDevices(accountId: string, scope: DeviceScope, exceptHashHex = ""): void {
+    this.db
+      .prepare("DELETE FROM trusted_devices WHERE account_id = ? AND scope = ? AND token_hash_hex <> ?")
+      .run(accountId, scope, exceptHashHex);
   }
 
   createGeneratorAttempt(attempt: Omit<GeneratorAttemptRecord, "consumed">): void {

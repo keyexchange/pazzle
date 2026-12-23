@@ -40,6 +40,10 @@ Check the binary you are serving with `curl -s http://127.0.0.1:8787/api/health`
 
 No manual step is needed. On start, the server adds the `protocol` column to the `accounts` table if it is missing (default `1`), so existing accounts keep signing in with their shape-world sequences. The migration is idempotent and safe to run more than once. Back up `PAZZLE_DATA_DIR` first anyway.
 
+## Upgrading a Cloudflare deployment
+
+`scripts/deploy_cloudflare.sh` does not change the database. Apply any new file in `deploy/cloudflare/migrations/` to your D1 database before deploying. `0002_trusted_devices.sql` is required: without it, enrolling and signing in fail with a server error. The Node.js server creates its tables by itself.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
