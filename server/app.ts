@@ -296,7 +296,13 @@ export function createRequestHandler(options: AppOptions) {
       return;
     }
 
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const target = req.url ?? "/";
+    // Some request paths, such as "//", are not valid URLs. An error thrown here would stop the server.
+    if (!URL.canParse(target, "http://127.0.0.1")) {
+      sendJson(res, 400, { error: "INVALID_URL", message: "Request path is not valid." });
+      return;
+    }
+    const url = new URL(target, "http://127.0.0.1");
     let pathname = url.pathname;
     if (basePath) {
       if (pathname === basePath) {

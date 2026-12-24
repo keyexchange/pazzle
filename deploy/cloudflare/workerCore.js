@@ -38,6 +38,8 @@ const HEX_64_RE = /^[0-9a-f]{64}$/;
 const HEX_32_RE = /^[0-9a-f]{32}$/;
 
 const LOCKOUT_PROFILES = {
+  // Without a prototype, names every object inherits, such as "constructor", are not policies.
+  __proto__: null,
   enterprise: {
     id: "enterprise",
     label: "Enterprise Standard",

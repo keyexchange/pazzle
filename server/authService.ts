@@ -26,6 +26,7 @@ import {
   type LockoutProfileId,
   type SequenceSubmission,
   type SessionRecord,
+  isLockoutProfileId,
 } from "./types.ts";
 
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
@@ -99,8 +100,8 @@ export function validateProfileId(raw: unknown): LockoutProfileId {
   if (raw === undefined || raw === null) {
     return "enterprise";
   }
-  if (typeof raw === "string" && raw in LOCKOUT_PROFILES) {
-    return raw as LockoutProfileId;
+  if (isLockoutProfileId(raw)) {
+    return raw;
   }
   throw new ServiceError(400, "INVALID_POLICY", "Unsupported lockout policy profile.");
 }

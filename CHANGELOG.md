@@ -16,6 +16,8 @@ All notable changes to Pazzle are documented here following [Keep a Changelog](h
 - Expired challenges, sessions and generator attempts are now deleted instead of being kept forever, and the Node.js rate limiter forgets addresses that have gone quiet. Cloudflare deployments should apply `0003_expiry_indexes.sql`.
 - Sign-in and other requests no longer stay blocked with "Missing or invalid CSRF protection token" after the CSRF cookie expires or another tab replaces it. The client fetches a new token and retries once.
 - Closing a 3D scene now frees its WebGL context at once, so opening many scenes no longer makes the browser drop the oldest ones.
+- A request path that is not a valid URL no longer stops the Node.js server. It now gets `400 INVALID_URL`.
+- The lockout policy setting no longer accepts names such as `constructor`, which made every request for the account fail. Accounts already in that state work again, under the `enterprise` policy.
 
 ## [2.2.0] - 2026-12-22
 
