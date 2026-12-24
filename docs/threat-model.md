@@ -26,7 +26,7 @@ Pazzle is a local prototype. This model describes the controls in the code; it i
 | Information disclosure | XSS token theft or PII leak | `HttpOnly` session cookies (never in `localStorage` or `sessionStorage`); masked usernames in the UI; no secrets or sequences logged | `IMPLEMENTED` |
 | Information disclosure | Offline database theft | Peppered Argon2id verifiers, AES-256-GCM metadata and SHA-256 hashed session tokens | `IMPLEMENTED` |
 | Information disclosure | Study or practice data left on the device | Study and blind practice are compared on the device and are not sent to the server | `IMPLEMENTED` |
-| Denial of service | Flooding Argon2id verification or lockout griefing | Per-IP sliding-window rate limiting (`429 Retry-After`); 64 KB body cap; browsers that proved the journey keep their own attempt counter, so strangers failing on purpose cannot lock them out | `IMPLEMENTED` |
+| Denial of service | Flooding Argon2id verification or lockout griefing | Per-IP sliding-window rate limiting (`429 Retry-After`; behind a reverse proxy this needs `PAZZLE_PROXY_HOPS`); expired challenges, sessions and generator attempts are deleted; 64 KB body cap; browsers that proved the journey keep their own attempt counter, so strangers failing on purpose cannot lock them out | `IMPLEMENTED` |
 | Elevation of privilege | Cross-account access (IDOR/BOLA) or memory corruption | Session-scoped account lookup on every mutation; `#![deny(unsafe_code)]` Rust core with no raw pointer operations | `IMPLEMENTED` |
 
 ## Observation and shoulder surfing

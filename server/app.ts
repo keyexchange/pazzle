@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isIP } from "node:net";
 import path from "node:path";
 import { APP_VERSION } from "../src/core/version.ts";
 import type { PazzleWasmEngine } from "../src/wasm/loader.ts";
@@ -42,6 +43,8 @@ export interface AppOptions {
   docsDir?: string;
   secureCookies?: boolean;
   rateLimitMaxPerMinute?: number;
+  /** How many reverse proxies sit in front of the server and append to X-Forwarded-For. 0 ignores the header. */
+  proxyHops?: number;
   now?: () => number;
   /** Optional mount prefix such as "/pazzle". When set, the app is served only under that prefix. */
   basePath?: string;
@@ -62,10 +65,33 @@ export function normalizeBasePath(raw: string | undefined): string {
   return candidate;
 }
 
+/** Read the proxy count from the environment; empty means none. Throws on anything else that is not 0 to 9. */
+export function parseProxyHops(raw: string | undefined): number {
+  const trimmed = (raw ?? "").trim();
+  if (!/^[0-9]?$/.test(trimmed)) {
+    throw new Error("Proxy hops must be a whole number from 0 to 9.");
+  }
+  return Number(trimmed);
+}
+
+/**
+ * Address to rate limit. Each proxy appends the address it saw, so only the last `proxyHops` entries
+ * of X-Forwarded-For can be trusted; anything further left was sent by the client and can be forged.
+ */
+export function clientAddress(req: Pick<IncomingMessage, "headers" | "socket">, proxyHops: number): string {
+  const peer = req.socket?.remoteAddress ?? "127.0.0.1";
+  if (proxyHops === 0) {
+    return peer;
+  }
+  const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",").at(-proxyHops)?.trim() ?? "";
+  return isIP(forwarded) ? forwarded : peer;
+}
+
 class RateLimiter {
   private readonly buckets = new Map<string, number[]>();
   private readonly limit: number;
   private readonly windowMs = 60_000;
+  private lastSweepMs = 0;
 
   constructor(limit: number) {
     this.limit = limit;
@@ -73,6 +99,15 @@ class RateLimiter {
 
   allow(ip: string, nowMs: number): { ok: boolean; retryAfterSec: number } {
     const cutoff = nowMs - this.windowMs;
+    if (this.lastSweepMs <= cutoff) {
+      // Forget addresses that have gone quiet, so the map does not grow with every visitor.
+      this.lastSweepMs = nowMs;
+      for (const [key, times] of this.buckets) {
+        if (times.at(-1)! <= cutoff) {
+          this.buckets.delete(key);
+        }
+      }
+    }
     const prev = (this.buckets.get(ip) ?? []).filter((ts) => ts > cutoff);
     if (prev.length >= this.limit) {
       const oldest = prev[0]!;
@@ -152,6 +187,7 @@ export function createRequestHandler(options: AppOptions) {
   const now = options.now ?? (() => Date.now());
   const secureCookies = options.secureCookies ?? false;
   const limiter = new RateLimiter(options.rateLimitMaxPerMinute ?? 120);
+  const proxyHops = options.proxyHops ?? 0;
   const basePath = normalizeBasePath(options.basePath);
   // __Host- cookies must use Path=/, so a mounted app uses __Secure- scoped to its own prefix.
   const cookiePath = basePath ? `${basePath}/` : "/";
@@ -280,8 +316,7 @@ export function createRequestHandler(options: AppOptions) {
     const isApi = pathname.startsWith("/api/");
 
     if (isApi) {
-      const remoteIp = req.socket?.remoteAddress ?? "127.0.0.1";
-      const rate = limiter.allow(remoteIp, now());
+      const rate = limiter.allow(clientAddress(req, proxyHops), now());
       if (!rate.ok) {
         res.setHeader("Retry-After", String(rate.retryAfterSec));
         sendJson(res, 429, {

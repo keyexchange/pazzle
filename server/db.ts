@@ -294,6 +294,9 @@ export class PazzleStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_trusted_devices_account ON trusted_devices(account_id, scope, updated_at_ms DESC);
+      CREATE INDEX IF NOT EXISTS idx_challenges_exp ON challenges(expires_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at_ms);
+      CREATE INDEX IF NOT EXISTS idx_gen_attempts_exp ON generator_attempts(expires_at_ms);
     `);
     this.migrateSchema();
   }
@@ -430,6 +433,11 @@ export class PazzleStore {
     stmt.run(id);
   }
 
+  /** Expired rows are never read again. Each insert clears them, so a table only holds what is still live. */
+  private purgeExpired(table: "challenges" | "sessions" | "generator_attempts", nowMs: number): void {
+    this.db.prepare(`DELETE FROM ${table} WHERE expires_at_ms < ?`).run(nowMs);
+  }
+
   createChallenge(params: {
     nonceHex: string;
     tenantId: string;
@@ -437,6 +445,7 @@ export class PazzleStore {
     expiresAtMs: number;
     createdAtMs: number;
   }): void {
+    this.purgeExpired("challenges", params.createdAtMs);
     const stmt = this.db.prepare(`
       INSERT INTO challenges (nonce_hex, tenant_id, username, expires_at_ms, consumed, created_at_ms)
       VALUES (?, ?, ?, ?, 0, ?)
@@ -471,6 +480,7 @@ export class PazzleStore {
   }
 
   createSession(session: SessionRecord): void {
+    this.purgeExpired("sessions", session.createdAtMs);
     const stmt = this.db.prepare(`
       INSERT INTO sessions (
         token_hash_hex, account_id, tenant_id, username, role,
@@ -727,6 +737,7 @@ export class PazzleStore {
   }
 
   createGeneratorAttempt(attempt: Omit<GeneratorAttemptRecord, "consumed">): void {
+    this.purgeExpired("generator_attempts", attempt.createdAtMs);
     this.db
       .prepare(
         "INSERT INTO generator_attempts (attempt_id, account_id, tenant_id, username, is_setup, expires_at_ms, consumed, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",

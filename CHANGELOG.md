@@ -12,6 +12,8 @@ All notable changes to Pazzle are documented here following [Keep a Changelog](h
 
 ### Fixed
 
+- Behind a reverse proxy, all visitors to the Node.js server shared one rate limit, so one of them could use it up for everyone. Set `PAZZLE_PROXY_HOPS` to the number of proxies in front of the server to limit each visitor separately. See [installation](docs/installation.md#running-behind-a-reverse-proxy).
+- Expired challenges, sessions and generator attempts are now deleted instead of being kept forever, and the Node.js rate limiter forgets addresses that have gone quiet. Cloudflare deployments should apply `0003_expiry_indexes.sql`.
 - Sign-in and other requests no longer stay blocked with "Missing or invalid CSRF protection token" after the CSRF cookie expires or another tab replaces it. The client fetches a new token and retries once.
 - Closing a 3D scene now frees its WebGL context at once, so opening many scenes no longer makes the browser drop the oldest ones.
 
